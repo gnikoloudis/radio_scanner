@@ -1,0 +1,15 @@
+aiohttp-retry==2.9.1
+aiosqlite
+bcrypt
+fastapi
+httpx==0.28.1
+pydantic==2.13.2
+pyjwt
+python-fasthtml
+requests==2.33.1
+shazamio==0.8.1
+spotipy==2.26.0
+uvicorn
+python-multipart
+email-validator
+fh-dev-utils

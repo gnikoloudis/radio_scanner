@@ -1,0 +1,82 @@
+import asyncio
+import json
+import random
+from datetime import datetime
+
+from ..database.db_client import DatabaseClient
+from .config import log_event
+from .config import ENRICHER_RATE_PER_MINUTE, ENRICHER_BATCH_SIZE, ENRICHER_POLL_INTERVAL_SECS, ENRICHER_MAX_RETRIES
+from .enrichment import get_spotify_info
+
+db = DatabaseClient()
+
+async def process_related_tracks(track_id: int, related_tracks_raw: str):
+    if not related_tracks_raw:
+        return
+    try:
+        related_list = json.loads(related_tracks_raw)
+    except (json.JSONDecodeError, TypeError):
+        return
+    for entry in related_list:
+        try:
+            parts = entry.split(" - ", 1)
+            if len(parts) != 2:
+                continue
+            rel_artist, rel_title = parts[0].strip(), parts[1].strip()
+            rel_track_id = await db.get_or_create_track(rel_artist, rel_title, {
+                "label": "Unknown", "sh_isrc": "N/A"
+            })
+            if rel_track_id:
+                await db.add_related_track_relation(track_id, rel_track_id)
+                log_event(f"[ENRICHER] Linked related track: {entry}")
+        except Exception as e:
+            log_event(f"[ENRICHER] Failed to link related track '{entry}': {e}", "warning")
+
+async def process_enrichment(record: dict):
+    rid = record["id"]
+    await db.update_pending_enrichment(rid, status="processing")
+
+    try:
+        spotify_data = await asyncio.to_thread(get_spotify_info, record["artist"], record["title"])
+        spotify_data["label"] = record.get("label", "Unknown")
+        spotify_data["sh_isrc"] = record.get("sh_isrc", "N/A")
+
+        track_id = await db.get_or_create_track(record["artist"], record["title"], spotify_data)
+        if track_id:
+            await db.add_broadcast_log(record["station_id"], track_id, record["captured_at"])
+            await process_related_tracks(track_id, record.get("related_tracks"))
+
+        await db.update_pending_enrichment(rid, status="completed")
+        log_event(f"[ENRICHER] Completed: {record['artist']} - {record['title']}")
+        return True
+    except Exception as e:
+        log_event(f"[ENRICHER] Failed: {record['artist']} - {record['title']} - {e}", "error")
+        new_retries = (record.get("retries") or 0) + 1
+        new_status = "failed" if new_retries >= (record.get("max_retries") or ENRICHER_MAX_RETRIES) else "pending"
+        await db.update_pending_enrichment(rid, status=new_status, retries=new_retries, error_message=str(e))
+        return False
+
+async def main():
+    log_event("--- ENRICHER SYSTEM STARTUP ---")
+
+    throttle = 60.0 / max(ENRICHER_RATE_PER_MINUTE, 1)
+
+    while True:
+        try:
+            records = await db.get_pending_enrichments(limit=ENRICHER_BATCH_SIZE, status="pending")
+            if records:
+                log_event(f"[ENRICHER] Processing {len(records)} pending enrichment(s)...")
+                for rec in records:
+                    await process_enrichment(rec)
+                    await asyncio.sleep(throttle + random.uniform(-0.05, 0.05))
+            else:
+                await asyncio.sleep(ENRICHER_POLL_INTERVAL_SECS)
+        except Exception as e:
+            log_event(f"[ENRICHER] Loop error: {e}", "error")
+            await asyncio.sleep(ENRICHER_POLL_INTERVAL_SECS)
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        log_event("--- ENRICHER SYSTEM SHUTDOWN ---")

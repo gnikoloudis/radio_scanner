@@ -1,0 +1,74 @@
+# Configuration secrets
+config_secrets.json
+.env
+.env.*
+*.pem
+*.key
+
+# Local database files
+radio_analytics.db
+radio_analytics.db-*
+radio_analytics.*.db
+
+# Python environment and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+ENV/
+.python-version
+ruff_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.tox/
+.nox/
+
+# Python build artifacts
+*.egg-info/
+*.egg
+dist/
+build/
+
+# Temporary storage and logs
+temp_audio/
+logs/
+*.log
+
+# IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+.directory
+
+# Testing
+.pytest_cache/
+.cache/
+
+# Vercel deployments
+.vercel/
+
+# Scratch and queries
+queries/*
+scratch_*
+
+# Other generated files
+.sesskey
+
+AGENTS.md
+
+config_secrets.json
+scratch_*
+
+deployment_guide.md
+
+temp_audio/*
+
+.agents/*
+

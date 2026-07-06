@@ -72,3 +72,5 @@ temp_audio/*
 
 .agents/*
 
+.cache
+.sesskey

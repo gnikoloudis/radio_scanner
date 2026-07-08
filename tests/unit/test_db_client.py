@@ -1,7 +1,7 @@
 import pytest
 import sqlite3
 from unittest.mock import AsyncMock, MagicMock, patch
-from src.database.db_client import DatabaseClient
+from src.database.db_client import DatabaseClient, _using_turso
 
 class MockExecuteContext:
     def __init__(self, cursor):
@@ -15,6 +15,7 @@ class MockExecuteContext:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         pass
 
+@pytest.mark.skipif(_using_turso, reason="SQLite-specific retry test, not applicable in Turso mode")
 @pytest.mark.asyncio
 async def test_query_sqlite_retries_on_locked():
     client = DatabaseClient()
@@ -49,6 +50,7 @@ async def test_query_sqlite_retries_on_locked():
             assert res == {"id": 1, "name": "Best_926"}
             assert mock_sleep.call_count == 2
 
+@pytest.mark.skipif(_using_turso, reason="SQLite-specific retry test, not applicable in Turso mode")
 @pytest.mark.asyncio
 async def test_query_sqlite_raises_after_max_retries():
     client = DatabaseClient()

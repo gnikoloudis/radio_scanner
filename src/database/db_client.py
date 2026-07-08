@@ -6,12 +6,16 @@ from ..utils.config_loader import get_config_val
 
 TURSO_URL = get_config_val("DATABASE", "TURSO_URL", "")
 TURSO_AUTH_TOKEN = get_config_val("DATABASE", "TURSO_AUTH_TOKEN", "")
+DB_TYPE = (get_config_val("DATABASE", "DB_TYPE", "") or "").lower()
 
-_using_turso = bool(TURSO_URL and TURSO_AUTH_TOKEN)
+_using_turso = bool(TURSO_URL and TURSO_AUTH_TOKEN) and DB_TYPE != "local"
 
 if _using_turso:
-    from libsql_client import create_client, LibsqlError as _IntegrityError
-    _turso_client = create_client(url=TURSO_URL, auth_token=TURSO_AUTH_TOKEN)
+    import sqlite3
+    import httpx as _httpx
+    _IntegrityError = sqlite3.IntegrityError
+    _turso_http_url = TURSO_URL.replace("libsql://", "https://")
+    _turso_headers = {"Authorization": f"Bearer {TURSO_AUTH_TOKEN}", "Content-Type": "application/json"}
 else:
     import aiosqlite
     import sqlite3
@@ -20,6 +24,47 @@ else:
     SQLITE_PATH = get_config_val("DATABASE", "SQLITE_DB_PATH", "radio_analytics.db")
     if not os.path.isabs(SQLITE_PATH):
         SQLITE_PATH = os.path.abspath(os.path.join(BASE_DIR, SQLITE_PATH))
+
+def _turso_arg(val):
+    t = type(val).__name__
+    if val is None:
+        return {"type": "null"}
+    if t == "int":
+        return {"type": "integer", "value": str(val)}
+    if t == "float":
+        return {"type": "float", "value": str(val)}
+    return {"type": "text", "value": str(val)}
+
+def _turso_val(val):
+    if val is None:
+        return None
+    t = val.get("type")
+    v = val.get("value")
+    if t == "integer":
+        return int(v)
+    if t == "float":
+        return float(v)
+    if t == "null":
+        return None
+    return v
+
+async def _turso_execute(query, params=None):
+    args = [_turso_arg(p) for p in params] if params else []
+    payload = {"requests": [{"type": "execute", "stmt": {"sql": query, "args": args}}]}
+    async with _httpx.AsyncClient() as c:
+        resp = await c.post(f"{_turso_http_url}/v2/pipeline", json=payload, headers=_turso_headers, timeout=30)
+    data = resp.json()
+    res = data["results"][0]
+    if res["type"] == "error":
+        msg = res["error"]["message"]
+        code = res["error"]["code"]
+        if "UNIQUE" in msg or "unique" in msg:
+            raise sqlite3.IntegrityError(msg)
+        raise sqlite3.OperationalError(msg)
+    inner = res["response"]["result"]
+    cols = [c["name"] for c in inner["cols"]]
+    rows = [[_turso_val(c) for c in r] for r in inner["rows"]]
+    return cols, rows, inner.get("last_insert_rowid")
 
 class DatabaseClient:
     def __init__(self):
@@ -55,18 +100,18 @@ class DatabaseClient:
                 raise
 
     async def _query_turso(self, query: str, params: tuple = (), fetch: str = "all"):
-        result = await _turso_client.execute(query, params)
+        cols, rows, last_id = await _turso_execute(query, params if params else None)
         is_modify = any(query.strip().upper().startswith(x) for x in ["INSERT", "UPDATE", "DELETE", "REPLACE"])
         if is_modify:
             if fetch == "lastrowid":
-                return result.last_insert_rowid()
+                return last_id
             return None
-        rows = result.rows
         if not rows:
             return None if fetch == "one" else []
+        dict_rows = [dict(zip(cols, r)) for r in rows]
         if fetch == "one":
-            return rows[0].asdict()
-        return [r.asdict() for r in rows]
+            return dict_rows[0]
+        return dict_rows
 
     async def _insert(self, table: str, data: dict, or_ignore: bool = False) -> int | None:
         cmd = "INSERT OR IGNORE INTO" if or_ignore else "INSERT INTO"
@@ -142,9 +187,7 @@ class DatabaseClient:
             return ex["id"]
         try:
             return await self._query_sqlite("INSERT INTO tracks (artist, title, release_year, album, popularity, spotify_id, label, sh_isrc, sp_isrc, cover_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (artist, title, meta.get("year"), meta.get("album"), meta.get("popularity"), meta.get("spotify_id"), meta.get("label"), meta.get("sh_isrc"), meta.get("sp_isrc"), meta.get("cover_url"), datetime.now().isoformat()), "lastrowid")
-        except _IntegrityError as e:
-            if _using_turso and "CONSTRAINT" not in getattr(e, "code", ""):
-                raise
+        except _IntegrityError:
             ex = await self._query_sqlite("SELECT id FROM tracks WHERE artist = ? AND title = ?", (artist, title), "one")
             return ex["id"]
 

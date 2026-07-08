@@ -7,8 +7,9 @@ from ..utils.config_loader import get_config_val
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TURSO_URL = get_config_val("DATABASE", "TURSO_URL", "")
 TURSO_AUTH_TOKEN = get_config_val("DATABASE", "TURSO_AUTH_TOKEN", "")
+DB_TYPE = (get_config_val("DATABASE", "DB_TYPE", "") or "").lower()
 
-_using_turso = bool(TURSO_URL and TURSO_AUTH_TOKEN)
+_using_turso = bool(TURSO_URL and TURSO_AUTH_TOKEN) and DB_TYPE != "local"
 
 if _using_turso:
     SQLITE_PATH = None
@@ -410,31 +411,85 @@ async def _init_sqlite_db():
         await seed_stations(db)
         await seed_admin(db)
 
+async def _turso_pipeline(sql, params=None):
+    import httpx
+    http_url = TURSO_URL.replace("libsql://", "https://")
+    headers = {"Authorization": f"Bearer {TURSO_AUTH_TOKEN}", "Content-Type": "application/json"}
+    args = []
+    if params:
+        for p in params:
+            if p is None:
+                args.append({"type": "null"})
+            elif isinstance(p, int):
+                args.append({"type": "integer", "value": str(p)})
+            elif isinstance(p, float):
+                args.append({"type": "float", "value": str(p)})
+            else:
+                args.append({"type": "text", "value": str(p)})
+    payload = {"requests": [{"type": "execute", "stmt": {"sql": sql, "args": args}}]}
+    async with httpx.AsyncClient() as c:
+        resp = await c.post(f"{http_url}/v2/pipeline", json=payload, headers=headers, timeout=30)
+    data = resp.json()
+    res = data["results"][0]
+    if res["type"] == "error":
+        msg = res["error"]["message"]
+        if "already exists" in msg.lower():
+            return None
+        raise Exception(msg)
+    inner = res["response"]["result"]
+    cols = [c["name"] for c in inner["cols"]]
+    rows = []
+    for r in inner["rows"]:
+        row = []
+        for cell in r:
+            t = cell.get("type")
+            v = cell.get("value")
+            if t == "integer":
+                row.append(int(v))
+            elif t == "float":
+                row.append(float(v))
+            elif t == "null":
+                row.append(None)
+            else:
+                row.append(v)
+        rows.append(row)
+    return cols, rows
+
 async def _init_turso_db():
-    from libsql_client import create_client
+    import httpx
+    http_url = TURSO_URL.replace("libsql://", "https://")
+    headers = {"Authorization": f"Bearer {TURSO_AUTH_TOKEN}", "Content-Type": "application/json"}
     print(f"[*] Initializing Turso database at: {TURSO_URL}")
-    client = create_client(url=TURSO_URL, auth_token=TURSO_AUTH_TOKEN)
-    try:
-        await client.execute_batch(SCHEMA_SQL)
-        result = await client.execute("SELECT COUNT(*) as cnt FROM stations")
-        if result.rows[0][0] == 0:
-            print("[*] Seeding default radio stations...")
-            for s in SEED_STATIONS:
-                await client.execute(
-                    "INSERT INTO stations (id, name, display_name, stream_url, region, genre, logo_url, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (s["id"], s["name"], s["display_name"], s["stream_url"], s["region"], s["genre"], s["logo_url"], s["is_active"])
-                )
-        result = await client.execute("SELECT COUNT(*) as cnt FROM users WHERE email = 'admin@greekradio.gr'")
-        if result.rows[0][0] == 0:
-            print("[*] Seeding default admin user...")
-            import bcrypt
-            admin_hash = bcrypt.hashpw(b"admin123", bcrypt.gensalt()).decode("utf-8")
-            await client.execute(
-                "INSERT INTO users (email, hashed_password, full_name, role, created_at) VALUES (?, ?, ?, ?, ?)",
-                ("admin@greekradio.gr", admin_hash, "Alexander Director", "Admin", "2026-06-27T12:00:00")
+
+    # Schema - send each statement individually
+    for stmt in SCHEMA_SQL.split(";"):
+        s = stmt.strip()
+        if s:
+            try:
+                await _turso_pipeline(s)
+            except Exception:
+                pass
+
+    # Seed stations
+    cols, rows = await _turso_pipeline("SELECT COUNT(*) as cnt FROM stations")
+    if rows and rows[0][0] == 0:
+        print("[*] Seeding default radio stations...")
+        for s in SEED_STATIONS:
+            await _turso_pipeline(
+                "INSERT INTO stations (id, name, display_name, stream_url, region, genre, logo_url, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (s["id"], s["name"], s["display_name"], s["stream_url"], s["region"], s["genre"], s["logo_url"], s["is_active"])
             )
-    finally:
-        client.close()
+
+    # Seed admin
+    cols, rows = await _turso_pipeline("SELECT COUNT(*) as cnt FROM users WHERE email = 'admin@greekradio.gr'")
+    if rows and rows[0][0] == 0:
+        print("[*] Seeding default admin user...")
+        import bcrypt
+        admin_hash = bcrypt.hashpw(b"admin123", bcrypt.gensalt()).decode("utf-8")
+        await _turso_pipeline(
+            "INSERT INTO users (email, hashed_password, full_name, role, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("admin@greekradio.gr", admin_hash, "Alexander Director", "Admin", "2026-06-27T12:00:00")
+        )
 
 async def init_db():
     if _using_turso:

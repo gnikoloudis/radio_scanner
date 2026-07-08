@@ -40,6 +40,7 @@ async def process_enrichment(record: dict):
         spotify_data = await asyncio.to_thread(get_spotify_info, record["artist"], record["title"])
         spotify_data["label"] = record.get("label", "Unknown")
         spotify_data["sh_isrc"] = record.get("sh_isrc", "N/A")
+        log_event(f"[ENRICHER] Spotify data for {record['artist']} - {record['title']}: id={spotify_data.get('spotify_id')} pop={spotify_data.get('popularity')} album={spotify_data.get('album')}")
 
         track_id = await db.get_or_create_track(record["artist"], record["title"], spotify_data)
         if track_id:

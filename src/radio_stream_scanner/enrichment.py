@@ -76,7 +76,9 @@ def spotify_request_with_retry(func, *args, **kwargs):
 def get_spotify_info(artist: str, title: str) -> dict:
     """Enriches identification with Spotify metadata and Track ID."""
     defaults = {"year": "Unknown", "album": "N/A", "popularity": 0, "spotify_id": "N/A", "sp_isrc": "N/A", "cover_url": "N/A"}
-    if not sp: return defaults
+    if not sp:
+        log_event(f"Spotify client not initialized (check credentials)", "warning")
+        return defaults
         
     try:
         results = spotify_request_with_retry(sp.search, q=f"track:{title} artist:{artist}", limit=1, type='track')
@@ -85,7 +87,10 @@ def get_spotify_info(artist: str, title: str) -> dict:
         if not items:
             results = spotify_request_with_retry(sp.search, q=f"{artist} {title}", limit=1, type='track')
             items = results['tracks']['items'] if (results and 'tracks' in results) else []
-            
+
+        if not items:
+            log_event(f"No Spotify match for {artist} - {title}", "warning")
+
         if items:
             track = items[0]
             ext_ids = track.get('external_ids', {})

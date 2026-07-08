@@ -64,7 +64,12 @@ async def identify_audio(file_path: str) -> dict:
             artist, title = t_data.get('subtitle'), t_data.get('title')
             
             label = extract_shazam_label(t_data)
-            album = t_data.get('sections', [{}])[0].get('metadata', [{}])[0].get('text', '') if t_data.get('sections') else ''
+            sections = t_data.get('sections', [])
+            album = ''
+            if sections:
+                metadata = sections[0].get('metadata', [])
+                if metadata:
+                    album = metadata[0].get('text', '')
             
             related_tracks = await fetch_related_tracks(t_data, artist, title)
             return {

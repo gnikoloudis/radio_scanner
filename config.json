@@ -23,6 +23,7 @@
     "LOG_DIR": "logs"
   },
   "DATABASE": {
+    "DB_TYPE": "",
     "SQLITE_DB_PATH": "radio_analytics.db",
     "TURSO_URL": "",
     "TURSO_AUTH_TOKEN": ""

@@ -1,9 +1,14 @@
 import random
 import asyncio
+import json
+import uuid
+import time
+import aiohttp
 import requests
-from shazamio import Shazam, HTTPClient
-from aiohttp_retry import ExponentialRetry
-from .config import log_event, SHAZAM_RETRY_ATTEMPTS, SHAZAM_RETRY_MAX_TIMEOUT, SHAZAM_RETRY_STATUSES
+from shazamio.utils import get_song
+from shazamio.converter import Converter
+from shazamio.misc import ShazamUrl, Device, Request
+from .config import log_event
 
 
 def extract_shazam_label(track_data: dict) -> str:
@@ -38,9 +43,15 @@ async def fetch_related_tracks(track_data: dict, artist: str, title: str) -> lis
         return []
     return await asyncio.to_thread(fetch_related_tracks_sync, url, artist, title)
 
+_USER_AGENTS = [
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 14_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.0.1 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (Linux; Android 12; SM-S908B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.45 Mobile/Safari/537.36",
+]
+
 shazam_sem = asyncio.Semaphore(2)
 _shazam_last_call = 0
-_shazam_min_interval = 8.0  # minimum seconds between Shazam API calls
+_shazam_min_interval = 8.0
 
 async def _shazam_rate_limit():
     global _shazam_last_call
@@ -51,50 +62,75 @@ async def _shazam_rate_limit():
     _shazam_last_call = asyncio.get_event_loop().time()
 
 async def identify_audio(file_path: str) -> dict:
-    """Uses Shazam and Spotify to identify a song from an MP3 file."""
-    shazam = Shazam(
-        http_client=HTTPClient(
-            retry_options=ExponentialRetry(
-                attempts=SHAZAM_RETRY_ATTEMPTS, 
-                max_timeout=SHAZAM_RETRY_MAX_TIMEOUT, 
-                statuses=SHAZAM_RETRY_STATUSES
-            ),
-        ),
-    )
-    
+    """Build Shazam signature locally and POST to API with rate limiting."""
     async with shazam_sem:
         await _shazam_rate_limit()
-        await asyncio.sleep(random.uniform(0.3, 0.8))
+
         try:
-            try:
-                out = await asyncio.wait_for(shazam.recognize_song(file_path), timeout=30)
-            except AttributeError:
-                out = await asyncio.wait_for(shazam.recognize(file_path), timeout=30)
-            if 'track' not in out or len(out['track']) == 0:
-                log_event(f"Shazam could not identify the track for {file_path}", "warning")
+            song = await get_song(data=file_path)
+            audio = Converter.normalize_audio_data(song)
+            sg = Converter.create_signature_generator(audio)
+            sig = sg.get_next_signature()
+            if sig is None:
                 return None
-    
-            t_data = out['track']
-            artist, title = t_data.get('subtitle'), t_data.get('title')
-            
-            label = extract_shazam_label(t_data)
-            sections = t_data.get('sections', [])
-            album = ''
-            if sections:
-                metadata = sections[0].get('metadata', [])
-                if metadata:
-                    album = metadata[0].get('text', '')
-            
-            related_tracks = await fetch_related_tracks(t_data, artist, title)
-            return {
-                "artist": artist, "title": title, "label": label,
-                "sh_isrc": t_data.get('isrc', 'N/A'), "related_tracks": related_tracks,
-                "year": t_data.get('year', ''), "album": album
-            }
+        except Exception as e:
+            log_event(f"Shazam signature generation failed: {e}", "error")
+            return None
+
+        uri = sig.encode_to_uri()
+        raw_data = Converter.data_search(
+            Request.TIME_ZONE, uri,
+            int(sig.number_samples / sig.sample_rate_hz * 1000),
+            int(time.time() * 1000),
+        )
+
+        url = ShazamUrl.SEARCH_FROM_FILE.format(
+            language="en-US",
+            device=Device.random().value,
+            endpoint_country="GR",
+            uuid_1=str(uuid.uuid4()).upper(),
+            uuid_2=str(uuid.uuid4()).upper(),
+        )
+        headers = {
+            "X-Shazam-Platform": "IPHONE",
+            "X-Shazam-AppVersion": "14.1.0",
+            "Accept": "*/*",
+            "Accept-Language": "en-US",
+            "Content-Type": "application/json",
+            "User-Agent": random.choice(_USER_AGENTS),
+        }
+
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(url, headers=headers, json=raw_data, timeout=aiohttp.ClientTimeout(total=25)) as resp:
+                    if resp.status != 200:
+                        text = await resp.text()
+                        log_event(f"Shazam API returned HTTP {resp.status}: {text[:120]}", "warning")
+                        return {"status": "timeout"} if resp.status in (429, 503) else None
+                    out = await resp.json()
         except asyncio.TimeoutError:
             log_event(f"Shazam recognition timed out for {file_path}", "warning")
             return {"status": "timeout"}
         except Exception as e:
             log_event(f"Shazam recognition failed for {file_path}: {e}", "error")
-    
-    return None
+            return None
+
+        if 'track' not in out or not out.get('track'):
+            log_event(f"Shazam could not identify the track for {file_path}", "warning")
+            return None
+
+        t_data = out['track']
+        artist, title = t_data.get('subtitle'), t_data.get('title')
+        label = extract_shazam_label(t_data)
+        sections = t_data.get('sections', [])
+        album = ''
+        if sections:
+            metadata = sections[0].get('metadata', [])
+            if metadata:
+                album = metadata[0].get('text', '')
+        related_tracks = await fetch_related_tracks(t_data, artist, title)
+        return {
+            "artist": artist, "title": title, "label": label,
+            "sh_isrc": t_data.get('isrc', 'N/A'), "related_tracks": related_tracks,
+            "year": t_data.get('year', ''), "album": album
+        }

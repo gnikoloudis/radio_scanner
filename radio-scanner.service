@@ -1,0 +1,15 @@
+[Unit]
+Description=Radio Scanner Service
+After=network.target
+
+[Service]
+Type=simple
+User=scanner
+WorkingDirectory=/home/scanner/python_projects/radio_scanner
+Environment=PATH=/home/scanner/python_projects/radio_scanner/.venv/bin:/usr/bin
+ExecStart=/home/scanner/python_projects/radio_scanner/.venv/bin/python /home/scanner/python_projects/radio_scanner/run_scanner.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

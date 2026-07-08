@@ -8,7 +8,10 @@ TURSO_URL = get_config_val("DATABASE", "TURSO_URL", "")
 TURSO_AUTH_TOKEN = get_config_val("DATABASE", "TURSO_AUTH_TOKEN", "")
 DB_TYPE = (get_config_val("DATABASE", "DB_TYPE", "") or "").lower()
 
+import sys
 _using_turso = bool(TURSO_URL and TURSO_AUTH_TOKEN) and DB_TYPE != "local"
+if os.environ.get("VERCEL") == "1" and not _using_turso:
+    print(f"[DB] Vercel: TURSO_URL={'set' if TURSO_URL else 'MISSING'} AUTH={'set' if TURSO_AUTH_TOKEN else 'MISSING'} DB_TYPE={DB_TYPE}", file=sys.stderr)
 
 if _using_turso:
     import sqlite3

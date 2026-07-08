@@ -47,8 +47,8 @@ async def process_enrichment(record: dict):
             await db.add_broadcast_log(record["station_id"], track_id, record["captured_at"])
             await process_related_tracks(track_id, record.get("related_tracks"))
 
-        await db.update_pending_enrichment(rid, status="completed")
-        log_event(f"[ENRICHER] Completed: {record['artist']} - {record['title']}")
+        await db._delete("pending_enrichments", rid)
+        log_event(f"[ENRICHER] Completed: {record['artist']} - {record['title']}. Deleted.")
         return True
     except Exception as e:
         log_event(f"[ENRICHER] Failed: {record['artist']} - {record['title']} - {e}", "error")

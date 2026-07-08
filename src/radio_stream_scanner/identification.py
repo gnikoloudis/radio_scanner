@@ -39,6 +39,16 @@ async def fetch_related_tracks(track_data: dict, artist: str, title: str) -> lis
     return await asyncio.to_thread(fetch_related_tracks_sync, url, artist, title)
 
 shazam_sem = asyncio.Semaphore(2)
+_shazam_last_call = 0
+_shazam_min_interval = 8.0  # minimum seconds between Shazam API calls
+
+async def _shazam_rate_limit():
+    global _shazam_last_call
+    now = asyncio.get_event_loop().time()
+    since_last = now - _shazam_last_call
+    if since_last < _shazam_min_interval:
+        await asyncio.sleep(_shazam_min_interval - since_last)
+    _shazam_last_call = asyncio.get_event_loop().time()
 
 async def identify_audio(file_path: str) -> dict:
     """Uses Shazam and Spotify to identify a song from an MP3 file."""
@@ -53,7 +63,8 @@ async def identify_audio(file_path: str) -> dict:
     )
     
     async with shazam_sem:
-        await asyncio.sleep(random.uniform(0.5, 1.5))
+        await _shazam_rate_limit()
+        await asyncio.sleep(random.uniform(0.3, 0.8))
         try:
             try:
                 out = await asyncio.wait_for(shazam.recognize_song(file_path), timeout=30)

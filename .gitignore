@@ -74,3 +74,5 @@ temp_audio/*
 
 .cache
 .sesskey
+shazam_tuned_results.txt
+test_shazam_tuned.py

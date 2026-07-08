@@ -55,7 +55,10 @@ async def identify_audio(file_path: str) -> dict:
     async with shazam_sem:
         await asyncio.sleep(random.uniform(0.5, 1.5))
         try:
-            out = await asyncio.wait_for(shazam.recognize(file_path), timeout=30)
+            try:
+                out = await asyncio.wait_for(shazam.recognize_song(file_path), timeout=30)
+            except AttributeError:
+                out = await asyncio.wait_for(shazam.recognize(file_path), timeout=30)
             if 'track' not in out or len(out['track']) == 0:
                 log_event(f"Shazam could not identify the track for {file_path}", "warning")
                 return None

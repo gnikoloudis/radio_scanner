@@ -31,9 +31,9 @@ async def save_successful_retry(item, song):
             captured_at=item["timestamp"]
         )
         last_identified_song[item["station_id"]] = f"{song['artist']} - {song['title']}".lower()
-        log_event(f"[{item['station_name']}] SUCCESSFUL RETRY [MUSIC]: {song['artist']} - {song['title']}")
+        log_event(f"[SCANNER][{item['station_name']}] SUCCESSFUL RETRY [MUSIC]: {song['artist']} - {song['title']}")
     else:
-        log_event(f"[{item['station_name']}] Skip duplicate retry (pending enrichment exists)")
+        log_event(f"[SCANNER][{item['station_name']}] Skip duplicate retry (pending enrichment exists)")
     try: os.remove(item["file_path"])
     except: pass
     retry_queue.remove(item)
@@ -43,7 +43,7 @@ def handle_failed_retry_attempt(item):
     if item["retries_left"] > 0:
         item["next_retry_time"] = asyncio.get_event_loop().time() + SHAZAM_QUEUE_PERIOD_SECS + random.uniform(-10, 10)
     else:
-        log_event(f"[-] Max retries/age limit reached for failed track of {item['station_name']}. Discarding.")
+        log_event(f"[SCANNER][{item['station_name']}] Max retries/age limit reached. Discarding.")
         try: os.remove(item["file_path"])
         except: pass
         retry_queue.remove(item)
@@ -61,20 +61,20 @@ async def handle_retry_item(item):
 
     item_age = (datetime.now() - datetime.fromisoformat(item.get("queued_at", datetime.now().isoformat()))).total_seconds()
     if item_age > (SHAZAM_QUEUE_MAX_AGE_HOURS * 3600):
-        log_event(f"[!] Max age ({SHAZAM_QUEUE_MAX_AGE_HOURS}h) exceeded for {item['station_name']}. Final retry/cleanup.")
+        log_event(f"[SCANNER][{item['station_name']}] Max age ({SHAZAM_QUEUE_MAX_AGE_HOURS}h) exceeded. Final retry/cleanup.")
         item["retries_left"] = 1
 
-    log_event(f"[*] Retrying Shazam for {item['station_name']} (Attempts left: {item['retries_left']})")
+    log_event(f"[SCANNER][{item['station_name']}] Retrying Shazam (Attempts left: {item['retries_left']})")
     song = await identify_audio(item["file_path"])
     if song and song.get("status") == "rate_limited":
-        log_event(f"[{item['station_name']}] Rate limited. Queueing for retry.")
+        log_event(f"[SCANNER][{item['station_name']}] Rate limited. Queueing for retry.")
         handle_failed_retry_attempt(item)
     elif song and song.get("status") != "timeout":
         await save_successful_retry(item, song)
     elif song and song.get("status") == "timeout":
         handle_failed_retry_attempt(item)
     else:
-        log_event(f"[{item['station_name']}] Retry got clean (no match). Discarding.")
+        log_event(f"[SCANNER][{item['station_name']}] Retry got clean (no match). Discarding.")
         try: os.remove(item["file_path"])
         except: pass
         retry_queue.remove(item)
@@ -84,14 +84,14 @@ async def process_retry_queue():
         try:
             for item in list(retry_queue):
                 await handle_retry_item(item)
-        except Exception as e: log_event(f"Error in retry queue processor: {e}", "error")
+        except Exception as e: log_event(f"[SCANNER] Error in retry queue processor: {e}", "error")
         await asyncio.sleep(5)
 
 async def save_new_enrichment(name, station_id, song_info, current_song_id):
     if last_identified_song.get(station_id) != current_song_id:
         t_stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if not await check_double_enrichment(station_id, song_info["artist"], song_info["title"]):
-            log_event(f"[{name}] NEW SONG [MUSIC]: {song_info['artist']} - {song_info['title']} ({song_info.get('year', '')})")
+            log_event(f"[SCANNER][{name}] NEW SONG [MUSIC]: {song_info['artist']} - {song_info['title']} ({song_info.get('year', '')})")
             await db.add_pending_enrichment(
                 station_id=station_id,
                 artist=song_info["artist"], title=song_info["title"],
@@ -102,7 +102,7 @@ async def save_new_enrichment(name, station_id, song_info, current_song_id):
             )
             last_identified_song[station_id] = current_song_id
         else:
-            log_event(f"[{name}] Skip duplicate (pending enrichment exists)")
+            log_event(f"[SCANNER][{name}] Skip duplicate (pending enrichment exists)")
 
 def queue_timed_out_track(name: str, station_id: int, temp_file: str):
     retry_file = os.path.join(TEMP_DIR, f"temp_{name}_retry_{int(asyncio.get_event_loop().time())}.mp3")
@@ -117,8 +117,8 @@ def queue_timed_out_track(name: str, station_id: int, temp_file: str):
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), 
             "queued_at": datetime.now().isoformat()
         })
-        log_event(f"[{name}] Identification timed out. Queued for retry.", "warning")
-    except Exception as ex: log_event(f"[{name}] Failed to queue failed identification: {ex}", "error")
+        log_event(f"[SCANNER][{name}] Identification timed out. Queued for retry.", "warning")
+    except Exception as ex: log_event(f"[SCANNER][{name}] Failed to queue failed identification: {ex}", "error")
 
 async def monitor_single_stream(name: str, station_id: int):
     # Stagger startups to spread CPU/network load and prevent parallel ffmpeg/Shazam bottlenecks
@@ -126,12 +126,12 @@ async def monitor_single_stream(name: str, station_id: int):
     
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     temp_file = os.path.join(TEMP_DIR, f"temp_{name}_{timestamp}.mp3")
-    log_event(f"[*] Monitoring started: {name} (ID: {station_id})")
+    log_event(f"[SCANNER][*] Monitoring started: {name} (ID: {station_id})")
     while True:
         try:
             stations = await db.get_stations(active_only=True)
             if station_id not in {s["id"] for s in stations}:
-                log_event(f"[-] {name} (ID: {station_id}) deactivated or deleted. Stopping monitor."); break
+                log_event(f"[SCANNER][-] {name} (ID: {station_id}) deactivated or deleted. Stopping monitor."); break
             url = next((s["stream_url"] for s in stations if s["id"] == station_id), None)
             if not url: break
             url = url.strip()
@@ -148,12 +148,12 @@ async def monitor_single_stream(name: str, station_id: int):
                 await save_new_enrichment(name, station_id, song_info, current_song_id)
             elif song_info and song_info.get("status") == "timeout":
                 queue_timed_out_track(name, station_id, temp_file)
-            else: log_event(f"[{name}] ... listening (no match) ...")
-        except Exception as e: log_event(f"[{name}] Loop Error: {e}", "error")
+            else: log_event(f"[SCANNER][{name}] ... listening (no match) ...")
+        except Exception as e: log_event(f"[SCANNER][{name}] Loop Error: {e}", "error")
         await asyncio.sleep(CHECK_INTERVAL)
 
 async def main():
-    log_event("--- SCANNER SYSTEM STARTUP ---")
+    log_event("[SCANNER] --- SYSTEM STARTUP ---")
     asyncio.create_task(process_retry_queue())
     running_tasks = {}
     while True:
@@ -165,9 +165,9 @@ async def main():
             for s in active_stations:
                 sid, name = s["id"], s["name"]
                 if sid not in running_tasks: running_tasks[sid] = asyncio.create_task(monitor_single_stream(name, sid))
-        except Exception as e: log_event(f"Scanner main loop error: {e}", "error")
+        except Exception as e: log_event(f"[SCANNER] Main loop error: {e}", "error")
         await asyncio.sleep(15)
 
 if __name__ == "__main__":
     try: asyncio.run(main())
-    except KeyboardInterrupt: log_event("--- SCANNER SYSTEM SHUTDOWN ---")
+    except KeyboardInterrupt: log_event("[SCANNER] --- SYSTEM SHUTDOWN ---")

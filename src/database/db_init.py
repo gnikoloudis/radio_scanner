@@ -1,18 +1,24 @@
 import asyncio
 import os
-import aiosqlite
 import json
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ..utils.config_loader import get_config_val
 
-def load_db_path() -> str:
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TURSO_URL = get_config_val("DATABASE", "TURSO_URL", "")
+TURSO_AUTH_TOKEN = get_config_val("DATABASE", "TURSO_AUTH_TOKEN", "")
+
+_using_turso = bool(TURSO_URL and TURSO_AUTH_TOKEN)
+
+if _using_turso:
+    SQLITE_PATH = None
+else:
+    import aiosqlite
+    import sqlite3
     path = get_config_val("DATABASE", "SQLITE_DB_PATH", "radio_analytics.db")
     if not os.path.isabs(path):
         path = os.path.abspath(os.path.join(BASE_DIR, path))
-    return path
-
-SQLITE_PATH = load_db_path()
+    SQLITE_PATH = path
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS stations (
@@ -394,7 +400,7 @@ async def seed_admin(db):
                          ("admin@greekradio.gr", admin_hash, "Alexander Director", "Admin", "2026-06-27T12:00:00"))
         await db.commit()
 
-async def init_db():
+async def _init_sqlite_db():
     print(f"[*] Initializing SQLite database at: {SQLITE_PATH}")
     async with aiosqlite.connect(SQLITE_PATH) as db:
         await db.executescript(SCHEMA_SQL)
@@ -403,6 +409,38 @@ async def init_db():
         await migrate_pending_enrichments_add_related_tracks(db)
         await seed_stations(db)
         await seed_admin(db)
+
+async def _init_turso_db():
+    from libsql_client import create_client
+    print(f"[*] Initializing Turso database at: {TURSO_URL}")
+    client = create_client(url=TURSO_URL, auth_token=TURSO_AUTH_TOKEN)
+    try:
+        await client.execute_batch(SCHEMA_SQL)
+        result = await client.execute("SELECT COUNT(*) as cnt FROM stations")
+        if result.rows[0][0] == 0:
+            print("[*] Seeding default radio stations...")
+            for s in SEED_STATIONS:
+                await client.execute(
+                    "INSERT INTO stations (id, name, display_name, stream_url, region, genre, logo_url, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (s["id"], s["name"], s["display_name"], s["stream_url"], s["region"], s["genre"], s["logo_url"], s["is_active"])
+                )
+        result = await client.execute("SELECT COUNT(*) as cnt FROM users WHERE email = 'admin@greekradio.gr'")
+        if result.rows[0][0] == 0:
+            print("[*] Seeding default admin user...")
+            import bcrypt
+            admin_hash = bcrypt.hashpw(b"admin123", bcrypt.gensalt()).decode("utf-8")
+            await client.execute(
+                "INSERT INTO users (email, hashed_password, full_name, role, created_at) VALUES (?, ?, ?, ?, ?)",
+                ("admin@greekradio.gr", admin_hash, "Alexander Director", "Admin", "2026-06-27T12:00:00")
+            )
+    finally:
+        client.close()
+
+async def init_db():
+    if _using_turso:
+        await _init_turso_db()
+    else:
+        await _init_sqlite_db()
     print("[+] Database initialization complete!")
 
 if __name__ == "__main__":

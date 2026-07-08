@@ -23,8 +23,9 @@
     "LOG_DIR": "logs"
   },
   "DATABASE": {
-    "DB_TYPE": "sqlite",
-    "SQLITE_DB_PATH": "radio_analytics.db"
+    "SQLITE_DB_PATH": "radio_analytics.db",
+    "TURSO_URL": "",
+    "TURSO_AUTH_TOKEN": ""
   },
   "ENRICHER": {
     "RATE_PER_MINUTE": 130,

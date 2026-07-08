@@ -113,10 +113,9 @@ async def test_get_or_create_track_updates_missing_fields():
     }
 
     with patch.object(DatabaseClient, "_query_sqlite", side_effect=mock_query) as mock_q:
-        with patch("src.database.db_client.DB_TYPE", "sqlite"):
-            track_id = await client.get_or_create_track("Coldplay", "Viva La Vida", meta)
-            assert track_id == 101
-            assert mock_q.call_count == 2 # 1 select, 1 update
+        track_id = await client.get_or_create_track("Coldplay", "Viva La Vida", meta)
+        assert track_id == 101
+        assert mock_q.call_count == 2 # 1 select, 1 update
 
 @pytest.mark.asyncio
 async def test_get_or_create_track_updates_null_with_defaults():
@@ -163,10 +162,9 @@ async def test_get_or_create_track_updates_null_with_defaults():
     }
 
     with patch.object(DatabaseClient, "_query_sqlite", side_effect=mock_query) as mock_q:
-        with patch("src.database.db_client.DB_TYPE", "sqlite"):
-            track_id = await client.get_or_create_track("Artist", "Track", meta)
-            assert track_id == 102
-            assert mock_q.call_count == 2
+        track_id = await client.get_or_create_track("Artist", "Track", meta)
+        assert track_id == 102
+        assert mock_q.call_count == 2
 
 @pytest.mark.asyncio
 async def test_get_or_create_track_handles_integrity_error():
@@ -197,7 +195,6 @@ async def test_get_or_create_track_handles_integrity_error():
     }
 
     with patch.object(DatabaseClient, "_query_sqlite", side_effect=mock_query) as mock_q:
-        with patch("src.database.db_client.DB_TYPE", "sqlite"):
-            track_id = await client.get_or_create_track("Coldplay", "Viva La Vida", meta)
-            assert track_id == 105
-            assert mock_q.call_count == 3 # 1 select (fail), 1 insert (exception), 1 select (recovery)
+        track_id = await client.get_or_create_track("Coldplay", "Viva La Vida", meta)
+        assert track_id == 105
+        assert mock_q.call_count == 3 # 1 select (fail), 1 insert (exception), 1 select (recovery)

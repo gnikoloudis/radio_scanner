@@ -119,10 +119,16 @@ async def admin_save_station(req: Request, sid: int):
 
 @app.post("/admin/stations/toggle/{sid}")
 async def admin_toggle_station(req: Request, sid: int):
-    try: u = require_admin(req)
-    except: return RedirectResponse("/login", status_code=303)
-    stations = await crud.get_stations(); s = next((x for x in stations if x["id"] == sid), None)
-    if s: await crud.update_station(sid, {"is_active": not s["is_active"]})
+    try:
+        u = require_admin(req)
+    except:
+        return RedirectResponse("/login", status_code=303)
+    stations = await crud.get_stations()
+    s = next((x for x in stations if x["id"] == sid), None)
+    if s:
+        new_val = not s["is_active"]
+        print(f"[TOGGLE] Station {sid}: {s['is_active']} -> {new_val}")
+        await crud.update_station(sid, {"is_active": new_val})
     return await AdminStationsView(req, f"Station status toggled", u)
 
 @app.post("/admin/stations/delete/{sid}")

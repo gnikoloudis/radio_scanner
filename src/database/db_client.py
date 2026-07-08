@@ -32,6 +32,8 @@ def _turso_arg(val):
     t = type(val).__name__
     if val is None:
         return {"type": "null"}
+    if isinstance(val, bool):
+        return {"type": "integer", "value": "1" if val else "0"}
     if t == "int":
         return {"type": "integer", "value": str(val)}
     if t == "float":
@@ -218,7 +220,7 @@ class DatabaseClient:
                    END as is_valid_play
             FROM flagged_logs
         )
-        SELECT strftime('%%Y-%%W', d.timestamp) as play_week, t.id, t.artist, t.title, t.release_year, t.album, t.popularity, t.spotify_id, t.cover_url, SUM(d.is_valid_play) as total_weekly_plays
+        SELECT date(d.timestamp, 'weekday 1', '-7 days') as play_week, t.id, t.artist, t.title, t.release_year, t.album, t.popularity, t.spotify_id, t.cover_url, SUM(d.is_valid_play) as total_weekly_plays
         FROM deduplicated_logs d
         JOIN tracks t ON d.track_id = t.id
         WHERE d.is_valid_play = 1"""

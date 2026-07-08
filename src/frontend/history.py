@@ -4,6 +4,17 @@ from .components import LayoutWrapper
 
 db = DatabaseClient()
 
+def render_week_label(week_start: str):
+    if not week_start or week_start == "N/A":
+        return week_start
+    from datetime import datetime
+    try:
+        d = datetime.strptime(week_start, "%Y-%m-%d")
+        week_end = d.strftime("%d/%m")
+        return f"{d.strftime('%d/%m')} - {week_end}"
+    except:
+        return week_start
+
 def HistoryTableRows(logs: list):
     rows = []
     for r in logs:
@@ -18,7 +29,7 @@ def HistoryTableRows(logs: list):
         btn = Button(Span("recommend", cls="material-symbols-outlined text-lg"), title="Show Related Songs", hx_get=f"/history/related/{tid}", hx_target=f"#related-row-{tid}", hx_swap="outerHTML", cls="opacity-0 group-hover:opacity-100 p-1 hover:text-primary transition-all")
         rows.append(Tr(
             #Td(Input(type="checkbox", cls="rounded-none border-outline bg-surface text-primary h-4 w-4"), cls="p-3"),
-            Td(r.get("play_week", ""), cls="p-3 text-secondary font-mono text-xs"),
+            Td(render_week_label(r.get("play_week", "")), cls="p-3 text-secondary font-mono text-xs"),
             Td(r.get("artist", ""), cls="p-3 font-semibold text-xs"),
             Td(title_cell, cls="p-3 text-xs"),
             Td(r.get("release_year", "N/A"), cls="p-3 text-xs text-secondary"),

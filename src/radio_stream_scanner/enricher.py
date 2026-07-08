@@ -53,8 +53,12 @@ async def process_enrichment(record: dict):
     except Exception as e:
         log_event(f"[ENRICHER] Failed: {record['artist']} - {record['title']} - {e}", "error")
         new_retries = (record.get("retries") or 0) + 1
-        new_status = "failed" if new_retries >= (record.get("max_retries") or ENRICHER_MAX_RETRIES) else "pending"
-        await db.update_pending_enrichment(rid, status=new_status, retries=new_retries, error_message=str(e))
+        max_retries = record.get("max_retries") or ENRICHER_MAX_RETRIES
+        if new_retries >= max_retries:
+            await db._delete("pending_enrichments", rid)
+            log_event(f"[ENRICHER] Max retries ({max_retries}) reached for {record['artist']} - {record['title']}. Deleted.")
+        else:
+            await db.update_pending_enrichment(rid, status="pending", retries=new_retries, error_message=str(e))
         return False
 
 async def main():

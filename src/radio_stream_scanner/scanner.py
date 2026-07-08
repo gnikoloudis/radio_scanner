@@ -59,14 +59,17 @@ async def handle_retry_item(item):
         retry_queue.remove(item)
         return
 
-    item_age = datetime.now() - datetime.fromisoformat(item.get("queued_at", datetime.now().isoformat()))
-    if item_age.total_seconds() > (SHAZAM_QUEUE_MAX_AGE_HOURS * 3600):
+    item_age = (datetime.now() - datetime.fromisoformat(item.get("queued_at", datetime.now().isoformat()))).total_seconds()
+    if item_age > (SHAZAM_QUEUE_MAX_AGE_HOURS * 3600):
         log_event(f"[!] Max age ({SHAZAM_QUEUE_MAX_AGE_HOURS}h) exceeded for {item['station_name']}. Final retry/cleanup.")
         item["retries_left"] = 1
 
     log_event(f"[*] Retrying Shazam for {item['station_name']} (Attempts left: {item['retries_left']})")
     song = await identify_audio(item["file_path"])
-    if song and song.get("status") != "timeout":
+    if song and song.get("status") == "rate_limited":
+        log_event(f"[{item['station_name']}] Rate limited. Queueing for retry.")
+        handle_failed_retry_attempt(item)
+    elif song and song.get("status") != "timeout":
         await save_successful_retry(item, song)
     elif song and song.get("status") == "timeout":
         handle_failed_retry_attempt(item)
@@ -138,7 +141,9 @@ async def monitor_single_stream(name: str, station_id: int):
             await proc.wait()
 
             song_info = await identify_audio(temp_file)
-            if song_info and song_info.get("status") != "timeout":
+            if song_info and song_info.get("status") in ("rate_limited", "timeout"):
+                queue_timed_out_track(name, station_id, temp_file)
+            elif song_info and song_info.get("status") != "timeout":
                 current_song_id = f"{song_info['artist']} - {song_info['title']}".lower()
                 await save_new_enrichment(name, station_id, song_info, current_song_id)
             elif song_info and song_info.get("status") == "timeout":

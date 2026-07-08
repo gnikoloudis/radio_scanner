@@ -220,10 +220,11 @@ class DatabaseClient:
                    END as is_valid_play
             FROM flagged_logs
         )
-        SELECT date(d.timestamp, 'weekday 1', '-7 days') as play_week, t.id, t.artist, t.title, t.release_year, t.album, t.popularity, t.spotify_id, t.cover_url, SUM(d.is_valid_play) as total_weekly_plays
-        FROM deduplicated_logs d
-        JOIN tracks t ON d.track_id = t.id
-        WHERE d.is_valid_play = 1"""
+SELECT date(d.timestamp, 'weekday 1', '-7 days') as play_week, t.id, t.artist, t.title, t.release_year, t.album, t.popularity, t.spotify_id, t.cover_url, SUM(d.is_valid_play) as total_weekly_plays
+    FROM deduplicated_logs d
+    JOIN tracks t ON d.track_id = t.id
+    WHERE d.is_valid_play = 1
+    AND ((t.sh_isrc IS NOT NULL AND t.sh_isrc != 'N/A') OR (t.sp_isrc IS NOT NULL AND t.sp_isrc != 'N/A'))"""
         params = []
         if start_date: q += " AND d.timestamp >= ?"; params.append(start_date)
         if end_date: q += " AND d.timestamp <= ?"; params.append(end_date)
@@ -243,7 +244,7 @@ class DatabaseClient:
     async def get_broadcast_logs_count(self, start_date: str = None, end_date: str = None, artist: str = None, station_ids: list = None, min_pop: int = None, min_count: int = None) -> int:
         q = """WITH flagged AS (SELECT station_id, track_id, timestamp, LAG(timestamp) OVER (PARTITION BY station_id, track_id ORDER BY timestamp) as prev_t FROM broadcast_logs),
         dedup AS (SELECT station_id, track_id, timestamp, CASE WHEN prev_t IS NULL THEN 1 WHEN (strftime('%%s', timestamp) - strftime('%%s', prev_t)) > 120 THEN 1 ELSE 0 END as is_valid FROM flagged)
-        SELECT COUNT(DISTINCT strftime('%%Y-%%W', d.timestamp) || '-' || d.track_id) FROM dedup d JOIN tracks t ON d.track_id = t.id WHERE d.is_valid = 1"""
+        SELECT COUNT(DISTINCT strftime('%%Y-%%W', d.timestamp) || '-' || d.track_id) FROM dedup d JOIN tracks t ON d.track_id = t.id WHERE d.is_valid = 1 AND ((t.sh_isrc IS NOT NULL AND t.sh_isrc != 'N/A') OR (t.sp_isrc IS NOT NULL AND t.sp_isrc != 'N/A'))"""
         params = []
         if start_date: q += " AND d.timestamp >= ?"; params.append(start_date)
         if end_date: q += " AND d.timestamp <= ?"; params.append(end_date)

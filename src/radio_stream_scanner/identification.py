@@ -52,14 +52,21 @@ _USER_AGENTS = [
 shazam_sem = asyncio.Semaphore(2)
 _shazam_last_call = 0
 _shazam_min_interval = 8.0
+_shazam_backoff = 1.0
 
 async def _shazam_rate_limit():
-    global _shazam_last_call
+    global _shazam_last_call, _shazam_min_interval, _shazam_backoff
+    interval = _shazam_min_interval * _shazam_backoff
     now = asyncio.get_event_loop().time()
     since_last = now - _shazam_last_call
-    if since_last < _shazam_min_interval:
-        await asyncio.sleep(_shazam_min_interval - since_last)
+    if since_last < interval:
+        await asyncio.sleep(interval - since_last)
     _shazam_last_call = asyncio.get_event_loop().time()
+
+def _handle_429():
+    global _shazam_backoff
+    _shazam_backoff = min(_shazam_backoff * 2, 16.0)
+    log_event(f"[Shazam] 429 detected. Backoff multiplier now {_shazam_backoff}x ({_shazam_min_interval * _shazam_backoff:.0f}s between calls)", "warning")
 
 async def identify_audio(file_path: str) -> dict:
     """Build Shazam signature locally and POST to API with rate limiting."""
@@ -106,7 +113,10 @@ async def identify_audio(file_path: str) -> dict:
                     if resp.status != 200:
                         text = await resp.text()
                         log_event(f"Shazam API returned HTTP {resp.status}: {text[:120]}", "warning")
-                        return {"status": "timeout"} if resp.status in (429, 503) else None
+                        if resp.status == 429:
+                            _handle_429()
+                            return {"status": "rate_limited"}
+                        return {"status": "timeout"} if resp.status in (503, 502) else None
                     out = await resp.json()
         except asyncio.TimeoutError:
             log_event(f"Shazam recognition timed out for {file_path}", "warning")

@@ -70,8 +70,11 @@ def _handle_429():
 
 async def identify_audio(file_path: str) -> dict:
     """Build Shazam signature locally and POST to API with rate limiting."""
+    global _shazam_backoff
     async with shazam_sem:
         await _shazam_rate_limit()
+        # Decay backoff after successful calls (slowly shrink toward 1.0)
+        _shazam_backoff = max(1.0, _shazam_backoff * 0.93)
 
         try:
             song = await get_song(data=file_path)

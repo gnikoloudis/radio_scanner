@@ -17,17 +17,15 @@ is_testing = "pytest" in sys.modules
 #app = FastHTML(title="Greek Radio Analytics", live=(not is_testing), hdrs=(Link(rel="stylesheet", href="/static/output.css"),), ws_hdr=True)
 #app, rt = fast_app(pico=False, live=True, hdrs=(Link(rel="stylesheet", href="/static/output.css"),))
 # 1. Instantiate using idiomatic fast_app
-from pathlib import Path
-_tmp_dir = Path("/tmp") if os.name != "nt" else Path(".")
-_sesskey_path = str(_tmp_dir / ".sesskey")
+_sesskey = os.environ.get("SESSKEY", "radio-scanner-session-key-2026")
 
 app, rt = fast_app(
     title="Greek Radio Analytics",
-    pico=False,                 # Disable PicoCSS so Tailwind rules unchallenged
-    live=(not is_testing),      # Keeps live-reload capability active unless testing
-    ws_hdr=True,                # Keeps WebSocket headers configuration enabled
+    pico=False,
+    live=(not is_testing),
+    ws_hdr=True,
     hdrs=(Link(rel="stylesheet", href="/static/output.css"),),
-    key_fname=_sesskey_path,
+    secret_key=_sesskey,
 )
 
 # 2. Mount your FastAPI Sub-App

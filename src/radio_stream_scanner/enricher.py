@@ -17,20 +17,26 @@ async def process_related_tracks(track_id: int, related_tracks_raw: str):
         related_list = json.loads(related_tracks_raw)
     except (json.JSONDecodeError, TypeError):
         return
-    for entry in related_list:
-        try:
-            parts = entry.split(" - ", 1)
-            if len(parts) != 2:
-                continue
-            rel_artist, rel_title = parts[0].strip(), parts[1].strip()
-            rel_track_id = await db.get_or_create_track(rel_artist, rel_title, {
-                "label": "Unknown", "sh_isrc": "N/A"
-            })
-            if rel_track_id:
-                await db.add_related_track_relation(track_id, rel_track_id)
-                log_event(f"[ENRICHER] Linked related track: {entry}")
-        except Exception as e:
-            log_event(f"[ENRICHER] Failed to link related track '{entry}': {e}", "warning")
+
+    sem = asyncio.Semaphore(5)
+
+    async def _link_one(entry: str):
+        async with sem:
+            try:
+                parts = entry.split(" - ", 1)
+                if len(parts) != 2:
+                    return
+                rel_artist, rel_title = parts[0].strip(), parts[1].strip()
+                rel_track_id = await db.get_or_create_track(rel_artist, rel_title, {
+                    "label": "Unknown", "sh_isrc": "N/A"
+                })
+                if rel_track_id:
+                    await db.add_related_track_relation(track_id, rel_track_id)
+            except Exception as e:
+                log_event(f"[ENRICHER] Failed to link related track '{entry}': {e}", "warning")
+
+    await asyncio.gather(*[_link_one(e) for e in related_list])
+    log_event(f"[ENRICHER] Linked {len(related_list)} related tracks for track_id={track_id}")
 
 async def process_enrichment(record: dict):
     rid = record["id"]

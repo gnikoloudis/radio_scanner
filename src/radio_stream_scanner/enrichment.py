@@ -42,15 +42,13 @@ _spotify_min_interval = max(0.3, 60.0 / ENRICHER_RATE_PER_MINUTE)
 _spotify_backoff = 1.0
 
 def _spotify_rate_limit():
-    global _spotify_last_call, _spotify_backoff, _spotify_min_interval
+    global _spotify_last_call
     interval = _spotify_min_interval * _spotify_backoff
     now = time.time()
     since_last = now - _spotify_last_call
     if since_last < interval:
         time.sleep(interval - since_last)
     _spotify_last_call = time.time()
-    # slowly decay backoff on successful calls
-    _spotify_backoff = max(1.0, _spotify_backoff * 0.95)
 
 def spotify_request_with_retry(func, *args, **kwargs):
     """Executes a Spotify API function with global rate limiting and 429 backoff."""
@@ -60,7 +58,10 @@ def spotify_request_with_retry(func, *args, **kwargs):
     base_delay = 2.0
     for attempt in range(max_attempts):
         try:
-            return func(*args, **kwargs)
+            result = func(*args, **kwargs)
+            # Success — decay backoff
+            _spotify_backoff = max(1.0, _spotify_backoff * 0.95)
+            return result
         except spotipy.exceptions.SpotifyException as e:
             if e.http_status == 429:
                 headers = e.headers or {}
@@ -72,10 +73,10 @@ def spotify_request_with_retry(func, *args, **kwargs):
                         break
                 wait_time = retry_after or (base_delay * (2 ** attempt)) + random.uniform(0.5, 1.5)
                 wait_time = min(wait_time, 60)
-                log_event(f"[Spotify 429] Sleeping {wait_time}s globally. Backoff={_spotify_backoff:.1f}x", "warning")
+                _spotify_backoff = min(_spotify_backoff * 2, 16.0)
+                log_event(f"[Spotify 429] Sleeping {wait_time}s. Backoff={_spotify_backoff:.1f}x", "warning")
                 time.sleep(wait_time)
-                _spotify_backoff = min(_spotify_backoff * (retry_after or 2), 64.0)
-                _spotify_last_call = time.time() + (_spotify_min_interval * _spotify_backoff)
+                _spotify_last_call = time.time()
             else:
                 raise e
     log_event(f"[Spotify 429] Max retries reached. Giving up.", "warning")

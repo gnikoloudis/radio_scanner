@@ -83,50 +83,112 @@ def spotify_request_with_retry(func, *args, **kwargs):
         else:
             raise
 
+_DEFAULT_META = {"year": "Unknown", "album": "N/A", "popularity": 0, "spotify_id": "N/A", "sp_isrc": "N/A", "cover_url": "N/A", "label": "Unknown"}
+
+def _duplispot_lookup(artist: str, title: str) -> dict | None:
+    """Look up track via Dupli-Spot MCP. Returns enriched dict or None."""
+    try:
+        resp = requests.post("https://www.duplispot.com/api/mcp", json={
+            "jsonrpc": "2.0", "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "lookup_track",
+                "arguments": {"query": f"{artist} {title}"}
+            }
+        }, timeout=15)
+        data = resp.json()
+        results = data.get("result", {}).get("structuredContent", {}).get("results", [])
+        if not results:
+            return None
+        best = results[0]
+        for r in results:
+            if r.get("artist", "").lower() == artist.lower():
+                best = r
+                break
+        sid = ""
+        url = best.get("spotify_url", "")
+        if "/track/" in url:
+            sid = url.split("/track/")[-1].split("?")[0]
+        rd = best.get("release_date", "")
+        return {
+            "year": rd[:4] if len(rd) >= 4 else "Unknown",
+            "album": best.get("album", "N/A"),
+            "popularity": 0,
+            "spotify_id": sid or "N/A",
+            "sp_isrc": best.get("isrc", "N/A"),
+            "cover_url": "N/A",
+            "label": best.get("label", "Unknown"),
+            "sh_isrc": "N/A"
+        }
+    except Exception as e:
+        log_event(f"[Dupli-Spot] lookup failed for {artist} - {title}: {e}", "warning")
+        return None
+
+def _spotify_cover(spotify_id: str) -> str:
+    """Fetch cover URL from Spotify track endpoint."""
+    if not sp or not spotify_id or spotify_id == "N/A":
+        return "N/A"
+    try:
+        track = spotify_request_with_retry(sp.track, spotify_id)
+        album = track.get("album") or {}
+        images = album.get("images") or []
+        medium = next((img["url"] for img in images if img.get("height") == 300 or img.get("width") == 300), None)
+        return medium or (images[0]["url"] if images else "N/A")
+    except Exception:
+        return "N/A"
+
 def get_spotify_info(artist: str, title: str) -> dict:
-    """Enriches identification with Spotify metadata and Track ID."""
-    defaults = {"year": "Unknown", "album": "N/A", "popularity": 0, "spotify_id": "N/A", "sp_isrc": "N/A", "cover_url": "N/A"}
+    """Enriches identification with metadata.
+    Tries Dupli-Spot MCP first, falls back to Spotify search."""
+    defaults = dict(_DEFAULT_META)
+
+    # Try Dupli-Spot (fast, no rate limits, gives label)
+    ds = _duplispot_lookup(artist, title)
+    if ds is not None:
+        # Supplement cover_url from Spotify if we got a spotify_id
+        if ds["spotify_id"] != "N/A":
+            cover = _spotify_cover(ds["spotify_id"])
+            if cover != "N/A":
+                ds["cover_url"] = cover
+        log_event(f"[Dupli-Spot] {artist} - {title}: label={ds.get('label')} id={ds.get('spotify_id')}")
+        return ds
+
+    # Fallback: Spotify search
     if not sp:
         log_event(f"Spotify client not initialized (check credentials)", "warning")
         return defaults
-        
+
     try:
         results = spotify_request_with_retry(sp.search, q=f"track:{title} artist:{artist}", limit=1, type='track')
         items = results['tracks']['items'] if (results and 'tracks' in results) else []
-        
+
         if not items:
             results = spotify_request_with_retry(sp.search, q=f"{artist} {title}", limit=1, type='track')
             items = results['tracks']['items'] if (results and 'tracks' in results) else []
-
-        if not items:
-            log_event(f"No Spotify match for {artist} - {title}", "warning")
 
         if items:
             track = items[0]
             ext_ids = track.get('external_ids', {})
             sp_isrc = ext_ids.get('isrc', track.get('isrc', 'N/A'))
-            
             album = track.get('album') or {}
             images = album.get('images') or []
-            
-            # Prioritize 300x300 resolution for bandwidth efficiency; fallback to first available
             medium_img = next((img['url'] for img in images if img.get('height') == 300 or img.get('width') == 300), None)
             cover_url = medium_img or (images[0]['url'] if images else "N/A")
-            
             release_date = album.get('release_date') or ''
             year = release_date[:4] if len(release_date) >= 4 else 'Unknown'
-            
             return {
                 "year": year,
                 "album": album.get('name', 'N/A'),
                 "popularity": track.get('popularity', 0),
                 "spotify_id": track.get('id', 'N/A'),
                 "sp_isrc": sp_isrc,
-                "cover_url": cover_url
+                "cover_url": cover_url,
+                "label": "Unknown",
+                "sh_isrc": "N/A"
             }
     except Exception as e:
         log_event(f"Spotify search failed for {artist} - {title}: {e}", "warning")
-        
+
     return defaults
 
 import asyncio

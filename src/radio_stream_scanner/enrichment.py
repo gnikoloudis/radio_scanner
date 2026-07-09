@@ -16,7 +16,7 @@ try:
         allowed_methods=frozenset(['GET', 'POST', 'PUT', 'DELETE']),
         status=3,
         backoff_factor=0.5,
-        status_forcelist=(429, 500, 502, 503, 504),
+        status_forcelist=(500, 502, 503, 504),
         retry_after_max=5
     )
     adapter = HTTPAdapter(pool_connections=100, pool_maxsize=100, max_retries=retry_strategy)
@@ -36,10 +36,28 @@ except Exception as e:
 import time
 import random
 
+_spotify_last_call = 0.0
+from .config import ENRICHER_RATE_PER_MINUTE
+_spotify_min_interval = max(0.3, 60.0 / ENRICHER_RATE_PER_MINUTE)
+_spotify_backoff = 1.0
+
+def _spotify_rate_limit():
+    global _spotify_last_call, _spotify_backoff, _spotify_min_interval
+    interval = _spotify_min_interval * _spotify_backoff
+    now = time.time()
+    since_last = now - _spotify_last_call
+    if since_last < interval:
+        time.sleep(interval - since_last)
+    _spotify_last_call = time.time()
+    # slowly decay backoff on successful calls
+    _spotify_backoff = max(1.0, _spotify_backoff * 0.95)
+
 def spotify_request_with_retry(func, *args, **kwargs):
-    """Executes a Spotify API function with robust 429 Retry-After and Exponential Backoff."""
-    max_attempts = 4
-    base_delay = 1.0
+    """Executes a Spotify API function with global rate limiting and 429 backoff."""
+    global _spotify_backoff, _spotify_last_call
+    _spotify_rate_limit()
+    max_attempts = 3
+    base_delay = 2.0
     for attempt in range(max_attempts):
         try:
             return func(*args, **kwargs)
@@ -49,28 +67,18 @@ def spotify_request_with_retry(func, *args, **kwargs):
                 retry_after = None
                 for k, v in headers.items():
                     if k.lower() == 'retry-after':
-                        try:
-                            retry_after = int(v)
-                        except ValueError:
-                            pass
+                        try: retry_after = int(v)
+                        except ValueError: pass
                         break
-                
-                if retry_after is not None:
-                    wait_time = retry_after
-                    log_event(f"[Spotify 429] Rate limited. Respecting Retry-After: sleeping for {wait_time}s (Attempt {attempt+1}/{max_attempts})", "warning")
-                else:
-                    # Exponential backoff with jitter
-                    wait_time = (base_delay * (2 ** attempt)) + random.uniform(0.1, 1.0)
-                    log_event(f"[Spotify 429] Rate limited (Retry-After missing). Exponential backoff: sleeping for {wait_time:.2f}s (Attempt {attempt+1}/{max_attempts})", "warning")
-                
-                # Cap maximum sleep time to avoid starving scanner threads
-                if wait_time > 15:
-                    log_event(f"[Spotify 429] Sleep time {wait_time}s exceeds maximum limit of 15s. Aborting request.", "warning")
-                    raise e
-                    
+                wait_time = retry_after or (base_delay * (2 ** attempt)) + random.uniform(0.5, 1.5)
+                wait_time = min(wait_time, 60)
+                log_event(f"[Spotify 429] Sleeping {wait_time}s globally. Backoff={_spotify_backoff:.1f}x", "warning")
                 time.sleep(wait_time)
+                _spotify_backoff = min(_spotify_backoff * (retry_after or 2), 64.0)
+                _spotify_last_call = time.time() + (_spotify_min_interval * _spotify_backoff)
             else:
                 raise e
+    log_event(f"[Spotify 429] Max retries reached. Giving up.", "warning")
     raise Exception("Max retry attempts reached for Spotify API request")
 
 def get_spotify_info(artist: str, title: str) -> dict:

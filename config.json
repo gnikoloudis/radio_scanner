@@ -31,6 +31,7 @@
     "RATE_PER_MINUTE": 130,
     "BATCH_SIZE": 5,
     "POLL_INTERVAL_SECS": 10,
-    "MAX_RETRIES": 3
+    "MAX_RETRIES": 3,
+    "CONCURRENCY": 3
   }
 }

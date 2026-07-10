@@ -5,7 +5,7 @@ from datetime import datetime
 
 from ..database.db_client import DatabaseClient
 from .config import log_event
-from .config import ENRICHER_RATE_PER_MINUTE, ENRICHER_BATCH_SIZE, ENRICHER_POLL_INTERVAL_SECS, ENRICHER_MAX_RETRIES
+from .config import ENRICHER_RATE_PER_MINUTE, ENRICHER_BATCH_SIZE, ENRICHER_POLL_INTERVAL_SECS, ENRICHER_MAX_RETRIES, ENRICHER_CONCURRENCY
 from .enrichment import get_spotify_info, fetch_cover_from_spotify, _duplispot_lookup
 
 db = DatabaseClient()
@@ -129,14 +129,17 @@ async def main():
     throttle = 60.0 / max(ENRICHER_RATE_PER_MINUTE, 1)
 
     async def enrichment_loop():
+        sem = asyncio.Semaphore(ENRICHER_CONCURRENCY)
         while True:
             try:
                 records = await db.get_pending_enrichments(limit=ENRICHER_BATCH_SIZE, status="pending")
                 if records:
-                    log_event(f"[ENRICHER] Processing {len(records)} pending enrichment(s)...")
-                    for rec in records:
-                        await process_enrichment(rec)
-                        await asyncio.sleep(throttle + random.uniform(-0.05, 0.05))
+                    log_event(f"[ENRICHER] Processing {len(records)} pending enrichment(s) (concurrency={ENRICHER_CONCURRENCY})...")
+                    async def _process_one(rec):
+                        async with sem:
+                            await process_enrichment(rec)
+                    await asyncio.gather(*[_process_one(r) for r in records])
+                    await asyncio.sleep(throttle + random.uniform(-0.05, 0.05))
                 else:
                     await asyncio.sleep(ENRICHER_POLL_INTERVAL_SECS)
             except Exception as e:

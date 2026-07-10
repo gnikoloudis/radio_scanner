@@ -1,3 +1,4 @@
+import json
 import spotipy
 from spotipy.oauth2 import SpotifyClientCredentials
 import requests
@@ -97,7 +98,16 @@ def _duplispot_lookup(artist: str, title: str) -> dict | None:
             }
         }, timeout=15)
         data = resp.json()
-        results = data.get("result", {}).get("structuredContent", {}).get("results", [])
+        content_items = data.get("result", {}).get("content", [])
+        results = []
+        for item in content_items:
+            if item.get("type") == "text":
+                try:
+                    payload = json.loads(item.get("text", "{}"))
+                    results = payload.get("results", [])
+                    break
+                except (json.JSONDecodeError, TypeError):
+                    continue
         if not results:
             return None
         best = results[0]

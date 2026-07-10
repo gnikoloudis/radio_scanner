@@ -4,7 +4,7 @@ import random
 import asyncio
 from datetime import datetime
 from ..database.db_client import DatabaseClient
-from .config import CHECK_INTERVAL, CAPTURE_DURATION, TEMP_DIR, log_event, SHAZAM_QUEUE_RETRIES, SHAZAM_QUEUE_PERIOD_SECS, SHAZAM_QUEUE_MAX_AGE_HOURS
+from .config import CHECK_INTERVAL, CAPTURE_DURATION, TEMP_DIR, log_event, SHAZAM_QUEUE_RETRIES, SHAZAM_QUEUE_PERIOD_SECS, SHAZAM_QUEUE_MAX_AGE_HOURS, SKIP_CYCLES_AFTER_MATCH
 from .identification import identify_audio
 
 db = DatabaseClient()
@@ -124,10 +124,14 @@ async def monitor_single_stream(name: str, station_id: int):
     # Stagger startups to spread CPU/network load and prevent parallel ffmpeg/Shazam bottlenecks
     await asyncio.sleep(random.uniform(0, CHECK_INTERVAL))
     
-    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    temp_file = os.path.join(TEMP_DIR, f"temp_{name}_{timestamp}.mp3")
     log_event(f"[SCANNER][*] Monitoring started: {name} (ID: {station_id})")
+    skip_remaining = 0
     while True:
+        if skip_remaining > 0:
+            skip_remaining -= 1
+            await asyncio.sleep(CHECK_INTERVAL)
+            continue
+
         try:
             stations = await db.get_stations(active_only=True)
             if station_id not in {s["id"] for s in stations}:
@@ -136,6 +140,8 @@ async def monitor_single_stream(name: str, station_id: int):
             if not url: break
             url = url.strip()
 
+            timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            temp_file = os.path.join(TEMP_DIR, f"temp_{name}_{timestamp}.mp3")
             cmd = f'ffmpeg -y -i "{url}" -t {CAPTURE_DURATION} -codec:a libmp3lame "{temp_file}" -loglevel error'
             proc = await asyncio.create_subprocess_shell(cmd)
             await proc.wait()
@@ -146,6 +152,8 @@ async def monitor_single_stream(name: str, station_id: int):
             elif song_info and song_info.get("status") != "timeout":
                 current_song_id = f"{song_info['artist']} - {song_info['title']}".lower()
                 await save_new_enrichment(name, station_id, song_info, current_song_id)
+                skip_remaining = SKIP_CYCLES_AFTER_MATCH
+                log_event(f"[SCANNER][{name}] Skipping next {SKIP_CYCLES_AFTER_MATCH} cycle(s) (same song)")
             elif song_info and song_info.get("status") == "timeout":
                 queue_timed_out_track(name, station_id, temp_file)
             else: log_event(f"[SCANNER][{name}] ... listening (no match) ...")

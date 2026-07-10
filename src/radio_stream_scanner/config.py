@@ -12,6 +12,7 @@ SHAZAM_RETRY_STATUSES = set(get_config_val("SETTINGS", "SHAZAM_RETRY_STATUSES", 
 SHAZAM_QUEUE_RETRIES = get_config_val("SETTINGS", "SHAZAM_QUEUE_RETRIES", 5)
 SHAZAM_QUEUE_PERIOD_SECS = get_config_val("SETTINGS", "SHAZAM_QUEUE_PERIOD_SECS", 60)
 SHAZAM_QUEUE_MAX_AGE_HOURS = get_config_val("SETTINGS", "SHAZAM_QUEUE_MAX_AGE_HOURS", 24)
+SKIP_CYCLES_AFTER_MATCH = get_config_val("SETTINGS", "SKIP_CYCLES_AFTER_MATCH", 2)
 
 # Directories
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

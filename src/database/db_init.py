@@ -119,7 +119,17 @@ CREATE TABLE IF NOT EXISTS pending_enrichments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_penrich_status ON pending_enrichments(status);
-"""
+
+CREATE TABLE IF NOT EXISTS pending_covers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    track_id INTEGER NOT NULL,
+    spotify_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    retries INTEGER NOT NULL DEFAULT 0,
+    max_retries INTEGER NOT NULL DEFAULT 5,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);"""
 
 SEED_STATIONS = [
 	{
@@ -390,6 +400,25 @@ async def migrate_pending_enrichments_add_related_tracks(db):
     except Exception:
         pass
 
+async def migrate_pending_covers_table(db):
+    try:
+        cursor = await db.execute("PRAGMA table_info(pending_covers)")
+        columns = [row[1] for row in await cursor.fetchall()]
+        print("[*] pending_covers table already exists")
+    except Exception:
+        await db.execute("""CREATE TABLE IF NOT EXISTS pending_covers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            track_id INTEGER NOT NULL,
+            spotify_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            retries INTEGER NOT NULL DEFAULT 0,
+            max_retries INTEGER NOT NULL DEFAULT 5,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""")
+        await db.commit()
+        print("[+] Migration: created pending_covers table")
+
 async def seed_admin(db):
     cursor = await db.execute("SELECT COUNT(*) FROM users WHERE email = 'admin@greekradio.gr'")
     admin_exists = (await cursor.fetchone())[0]
@@ -408,6 +437,7 @@ async def _init_sqlite_db():
         await db.commit()
         await migrate_tracks_spotify_id_constraint(db)
         await migrate_pending_enrichments_add_related_tracks(db)
+        await migrate_pending_covers_table(db)
         await seed_stations(db)
         await seed_admin(db)
 

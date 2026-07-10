@@ -330,3 +330,16 @@ SELECT date(d.timestamp, 'weekday 1', '-7 days') as play_week, t.id, t.artist, t
     async def count_pending_enrichments(self, status: str = "pending") -> int:
         res = await self._query_sqlite("SELECT COUNT(*) as cnt FROM pending_enrichments WHERE status = ?", (status,), "one")
         return res["cnt"] if res else 0
+
+    async def add_pending_cover(self, track_id: int, spotify_id: str):
+        await self._insert("pending_covers", {"track_id": track_id, "spotify_id": spotify_id})
+
+    async def get_pending_covers(self, limit: int = 5) -> list:
+        return await self._select("pending_covers", filters={"status": "pending"}, order="created_at", limit=limit)
+
+    async def update_pending_cover(self, id: int, **updates):
+        updates["updated_at"] = datetime.now().isoformat()
+        await self._update("pending_covers", id, updates)
+
+    async def update_track_cover(self, track_id: int, cover_url: str):
+        await self._query_sqlite("UPDATE tracks SET cover_url = ? WHERE id = ?", (cover_url, track_id))

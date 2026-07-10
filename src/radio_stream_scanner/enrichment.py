@@ -124,36 +124,35 @@ def _duplispot_lookup(artist: str, title: str) -> dict | None:
         log_event(f"[Dupli-Spot] lookup failed for {artist} - {title}: {e}", "warning")
         return None
 
-def _spotify_cover(spotify_id: str) -> str:
-    """Fetch cover URL from Spotify track endpoint."""
+def fetch_cover_from_spotify(spotify_id: str) -> str:
+    """Fetch cover URL from Spotify track endpoint. Used by cover enrichment loop.
+    Does NOT use the global rate limiter — cover runs at its own slow pace."""
     if not sp or not spotify_id or spotify_id == "N/A":
         return "N/A"
     try:
-        track = spotify_request_with_retry(sp.track, spotify_id)
+        track = sp.track(spotify_id)
         album = track.get("album") or {}
         images = album.get("images") or []
         medium = next((img["url"] for img in images if img.get("height") == 300 or img.get("width") == 300), None)
         return medium or (images[0]["url"] if images else "N/A")
+    except spotipy.exceptions.SpotifyException as e:
+        if e.http_status == 429:
+            log_event(f"[COVER] Spotify 429 for {spotify_id}", "warning")
+        return "N/A"
     except Exception:
         return "N/A"
 
 def get_spotify_info(artist: str, title: str) -> dict:
     """Enriches identification with metadata.
-    Tries Dupli-Spot MCP first, falls back to Spotify search."""
+    Tries Dupli-Spot MCP first, falls back to Spotify search.
+    Cover image NOT fetched here — handled by a separate slow process."""
     defaults = dict(_DEFAULT_META)
 
-    # Try Dupli-Spot (fast, no rate limits, gives label)
     ds = _duplispot_lookup(artist, title)
     if ds is not None:
-        # Supplement cover_url from Spotify if we got a spotify_id
-        if ds["spotify_id"] != "N/A":
-            cover = _spotify_cover(ds["spotify_id"])
-            if cover != "N/A":
-                ds["cover_url"] = cover
         log_event(f"[Dupli-Spot] {artist} - {title}: label={ds.get('label')} id={ds.get('spotify_id')}")
         return ds
 
-    # Fallback: Spotify search
     if not sp:
         log_event(f"Spotify client not initialized (check credentials)", "warning")
         return defaults
@@ -171,9 +170,6 @@ def get_spotify_info(artist: str, title: str) -> dict:
             ext_ids = track.get('external_ids', {})
             sp_isrc = ext_ids.get('isrc', track.get('isrc', 'N/A'))
             album = track.get('album') or {}
-            images = album.get('images') or []
-            medium_img = next((img['url'] for img in images if img.get('height') == 300 or img.get('width') == 300), None)
-            cover_url = medium_img or (images[0]['url'] if images else "N/A")
             release_date = album.get('release_date') or ''
             year = release_date[:4] if len(release_date) >= 4 else 'Unknown'
             return {
@@ -182,7 +178,7 @@ def get_spotify_info(artist: str, title: str) -> dict:
                 "popularity": track.get('popularity', 0),
                 "spotify_id": track.get('id', 'N/A'),
                 "sp_isrc": sp_isrc,
-                "cover_url": cover_url,
+                "cover_url": "N/A",
                 "label": "Unknown",
                 "sh_isrc": "N/A"
             }

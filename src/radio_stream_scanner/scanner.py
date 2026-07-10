@@ -149,11 +149,21 @@ async def monitor_single_stream(name: str, station_id: int):
             elif song_info and song_info.get("status") == "timeout":
                 queue_timed_out_track(name, station_id, temp_file)
             else: log_event(f"[SCANNER][{name}] ... listening (no match) ...")
+            try: os.remove(temp_file)
+            except: pass
         except Exception as e: log_event(f"[SCANNER][{name}] Loop Error: {e}", "error")
         await asyncio.sleep(CHECK_INTERVAL)
 
 async def main():
     log_event("[SCANNER] --- SYSTEM STARTUP ---")
+    for f in os.listdir(TEMP_DIR):
+        fpath = os.path.join(TEMP_DIR, f)
+        try:
+            age_hours = (datetime.now() - datetime.fromtimestamp(os.path.getmtime(fpath))).total_seconds() / 3600
+            if age_hours > 24:
+                os.remove(fpath)
+                log_event(f"[SCANNER] Cleaned up orphaned temp file: {f} ({age_hours:.1f}h old)")
+        except: pass
     asyncio.create_task(process_retry_queue())
     running_tasks = {}
     while True:

@@ -32,7 +32,6 @@ def fetch_related_tracks_sync(url: str, artist: str, title: str) -> list:
                 rel_a, rel_t = t.get('subtitle'), t.get('title')
                 if rel_a and rel_t:
                     related.append(f"{rel_a} - {rel_t}")
-                    log_event(f"Related Track|{artist} - {title}|{rel_a} - {rel_t}")
     except Exception as e:
         log_event(f"Related tracks fetch error: {e}", "warning")
     return related

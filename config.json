@@ -30,9 +30,9 @@
   },
   "ENRICHER": {
     "RATE_PER_MINUTE": 130,
-    "BATCH_SIZE": 5,
+    "BATCH_SIZE": 15,
     "POLL_INTERVAL_SECS": 10,
     "MAX_RETRIES": 3,
-    "CONCURRENCY": 3
+    "CONCURRENCY": 5
   }
 }

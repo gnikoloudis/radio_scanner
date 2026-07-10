@@ -6,7 +6,7 @@ from datetime import datetime
 from ..database.db_client import DatabaseClient
 from .config import log_event
 from .config import ENRICHER_RATE_PER_MINUTE, ENRICHER_BATCH_SIZE, ENRICHER_POLL_INTERVAL_SECS, ENRICHER_MAX_RETRIES
-from .enrichment import get_spotify_info, fetch_cover_from_spotify
+from .enrichment import get_spotify_info, fetch_cover_from_spotify, _duplispot_lookup
 
 db = DatabaseClient()
 
@@ -43,20 +43,41 @@ async def process_enrichment(record: dict):
     await db.update_pending_enrichment(rid, status="processing")
 
     try:
-        spotify_data = await asyncio.to_thread(get_spotify_info, record["artist"], record["title"])
+        ds_data = await asyncio.to_thread(_duplispot_lookup, record["artist"], record["title"])
+        sid = ds_data.get("spotify_id", "N/A") if ds_data else "N/A"
+
+        cover_task = None
+        if sid and sid != "N/A":
+            cover_task = asyncio.create_task(
+                asyncio.to_thread(fetch_cover_from_spotify, sid)
+            )
+
+        if ds_data and ds_data.get("label", "Unknown") != "Unknown":
+            spotify_data = ds_data
+            spotify_data["sh_isrc"] = "N/A"
+        else:
+            spotify_data = await asyncio.to_thread(get_spotify_info, record["artist"], record["title"])
+            if ds_data:
+                for k in ("label", "year", "album", "sp_isrc", "spotify_id"):
+                    v = ds_data.get(k)
+                    if v and v not in ("N/A", "Unknown"):
+                        spotify_data[k] = v
+
         if spotify_data.get("label", "Unknown") == "Unknown":
             spotify_data["label"] = record.get("label", "Unknown")
         if spotify_data.get("sh_isrc", "N/A") == "N/A":
             spotify_data["sh_isrc"] = record.get("sh_isrc", "N/A")
-        log_event(f"[ENRICHER] Spotify data for {record['artist']} - {record['title']}: id={spotify_data.get('spotify_id')} pop={spotify_data.get('popularity')} album={spotify_data.get('album')}")
 
         track_id = await db.get_or_create_track(record["artist"], record["title"], spotify_data)
         if track_id:
             await db.add_broadcast_log(record["station_id"], track_id, record["captured_at"])
             await process_related_tracks(track_id, record.get("related_tracks"))
-            sid = spotify_data.get("spotify_id")
-            if sid and sid != "N/A":
-                await db.add_pending_cover(track_id, sid)
+
+            if cover_task is not None:
+                cover_url = await cover_task
+                if cover_url and cover_url != "N/A":
+                    await db.update_track_cover(track_id, cover_url)
+                    log_event(f"[ENRICHER] Cover updated for track {track_id}")
 
         await db._delete("pending_enrichments", rid)
         log_event(f"[ENRICHER] Completed: {record['artist']} - {record['title']}. Deleted.")

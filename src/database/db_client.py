@@ -59,6 +59,8 @@ async def _turso_execute(query, params=None):
     async with _httpx.AsyncClient() as c:
         resp = await c.post(f"{_turso_http_url}/v2/pipeline", json=payload, headers=_turso_headers, timeout=30)
     data = resp.json()
+    if "results" not in data or not data["results"]:
+        raise sqlite3.OperationalError(f"Turso response missing 'results': {resp.status_code} {str(data)[:200]}")
     res = data["results"][0]
     if res["type"] == "error":
         msg = res["error"]["message"]

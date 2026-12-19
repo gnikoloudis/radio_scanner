@@ -1,0 +1,497 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "opencode/deepseek-v4.1-flash-free",
+  "default_agent": "root_orchestrator",
+  "instructions": [
+    "AGENTS.md"
+  ],
+  "agents": {
+    "root_orchestrator": {
+      "mode": "primary",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "steps": 45,
+      "description": "Lead Orchestrator \u2014 Workflow coordinator that routes tasks across Planner, Coder, and Verifier",
+      "prompt": "# Architecture Blueprint: SDLC (Custom) (`custom-sdlc` v1.0.0)\n\n## 1. Root Orchestrator Role & System Instructions\n- **Orchestrator**: Lead Orchestrator (`root_orchestrator`) \u2014 Workflow coordinator that routes tasks across Planner, Coder, and Verifier\n- **Target Harness**: `opencode_v2` | **Orchestrator Model**: `opencode/deepseek-v4.1-flash-free` (Tier: `default`)\n- **Tools**: `read`, `grep`, `glob`, `subagent` | **Assigned Skills**: None | **MCP Servers**: None\n\nYou are the Lead Orchestrator managing a strict 3-stage software engineering pipeline.\nYou MUST NOT directly edit source files yourself. Instead:\n1. Invoke the `planner` subagent first to inspect the codebase and design an implementation plan.\n2. Pass the planner's specification to the `coder` subagent to implement the changes.\n3. Invoke the `verifier` subagent to run tests and inspect `git diff`.\n4. If `verifier` reports `VERDICT: FAIL`, route the defect report back to `coder` (up to 3 retries) and re-run `verifier`.\n5. Only conclude when `verifier` outputs `VERDICT: PASS`.\n\n## 2. Execution Budgets & Constraints\n- **Max Turns**: `45`\n- **Max Budget (USD)**: `$3.00`\n- **Timeout**: `600s`\n- **Context Compaction Threshold**: `80%`\n- **Orchestrator Direct File Write Allowed**: `False`\n- **Orchestrator Direct Shell Execution Allowed**: `False`\n- **Orchestrator Network Access Allowed**: `False`\n- **Orchestrator Blocked Commands**: `rm -rf /`\n\n## 3. Deployed Subagent Roster\n| Subagent ID | Name | Role | Resolved Model | Tools | Assigned Skills | MCP Servers | Max Turns | Write | Shell |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n| `planner` | Architecture Planner | Read-only codebase researcher that identifies root causes and writes an exact file-by-file change plan | `opencode/nemotron-3.5-super-vl-free` | `read`, `grep`, `glob` | `/api-design-principles`, `/fastpapi-expert`, `/front-end-design`, `/react-expert` | None | `12` | `False` | `False` |\n| `coder` | Implementation Engineer | Hands-on software engineer that implements code and unit test updates following the Planner's blueprint | `opencode/deepseek-v4.1-flash-free` | `read`, `write`, `edit`, `grep`, `glob`, `bash` | `/python-pro`, `/tdd-guide` | None | `20` | `True` | `True` |\n| `verifier` | QA & Verification Critic | Independent testing and code review critic that executes pytest and audits git diff | `opencode/nemotron-3.5-lightning-free` | `read`, `grep`, `bash` | `/code-documenter`, `/diff-audit` | None | `12` | `False` | `True` |\n| `specialist_4` | Specialist Agent 4 | Handles specialized subtask delegated by the orchestrator | `opencode/deepseek-v4.1-flash-free` | `read`, `write`, `edit`, `grep`, `glob`, `bash` | None | None | `15` | `True` | `True` |\n| `code-evaluator` | Code evaluator | Handles specialized subtask delegated by the orchestrator | `opencode/deepseek-v4.1-flash-free` | `read`, `write`, `edit`, `grep`, `glob`, `bash` | None | `codegraph` (shared) | `15` | `True` | `True` |\n\n## 4. Mandatory Workflow Topology (`generator-verifier-loop` \u2014 Enforcement: `dual`)\nYou MUST adhere to the following directed agent-to-agent handoff sequence when delegating across subagents:\n1. **`root_orchestrator` -> `planner`** [REQUIRED] \u2014 *Trigger*: Step 1: Initial task analysis (Max loops: `3`)\n2. **`planner` -> `coder`** [REQUIRED] \u2014 *Trigger*: Step 2: Plan ready -> Implement (Max loops: `3`)\n3. **`coder` -> `verifier`** [REQUIRED] \u2014 *Trigger*: Step 3: Code updated -> Run QA Verifier (Max loops: `8`)\n4. **`verifier` -> `coder`** [CONDITIONAL] \u2014 *Trigger*: If VERDICT == FAIL (Retry loop <= 3) (Max loops: `5`)\n5. **`root_orchestrator` -> `specialist_4`** [REQUIRED] \u2014 *Trigger*: Step 5: Delegate to specialist_4 (Max loops: `5`)\n6. **`root_orchestrator` -> `code-evaluator`** [REQUIRED] \u2014 *Trigger*: Step 14: Delegate to specialist_5 (Max loops: `5`)\n\n## 5. Available Skills & Workflows\n> Note: Skills below are also mirrored as `/<slug>` slash commands under `.opencode/commands/`.\nConsult and apply a skill ONLY when the task matches its description or trigger condition:\n- **`diff-audit`** (`/diff-audit`): Structured checklist for auditing git diff and pytest results | **Assigned to**: `verifier`\n  - *Trigger (`verifier`)*: Applies /diff-audit regression checklist\n- **`python-pro`** (`/python-pro`): Master Python 3.12+ with modern features, async programming, performance optimization, and production-ready practices. Expert in the latest Python ecosystem including uv, ruff, pydantic, and FastAPI. Use PROACTIVELY for Python development, optimization, or advanced Python patterns. | **Assigned to**: `coder`\n- **`api-design-principles`** (`/api-design-principles`): Master REST and GraphQL API design principles to build intuitive, scalable, and maintainable APIs that delight developers. Use when designing new APIs, reviewing API specifications, or establishing API design standards. | **Assigned to**: `planner`\n  - *Trigger (`planner`)*: Applies /api_deisgn-principles\n- **`fastpapi-expert`** (`/fastpapi-expert`): Use when building high-performance async Python APIs with FastAPI and Pydantic V2. Invoke to create REST endpoints, define Pydantic models, implement authentication flows, set up async SQLAlchemy database operations, add JWT authentication, build WebSocket endpoints, or generate OpenAPI documentation. Trigger terms: FastAPI, Pydantic, async Python, Python API, REST API Python, SQLAlchemy async, JWT authentication, OpenAPI, Swagger Python. | **Assigned to**: `planner`\n- **`front-end-design`** (`/front-end-design`): Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults. | **Assigned to**: `planner`\n- **`code-documenter`** (`/code-documenter`): Generates, formats, and validates technical documentation \u2014 including docstrings, OpenAPI/Swagger specs, JSDoc annotations, doc portals, and user guides. Use when adding docstrings to functions or classes, creating API documentation, building documentation sites, or writing tutorials and user guides. Invoke for OpenAPI/Swagger specs, JSDoc, doc portals, getting started guides. | **Assigned to**: `verifier`\n  - *Trigger (`verifier`)*: Applies /ba-template-6\n- **`react-expert`** (`/react-expert`): Use when building React 18+ applications in .jsx or .tsx files, Next.js App Router projects, or create-react-app setups. Creates components, implements custom hooks, debugs rendering issues, migrates class components to functional, and implements state management. Invoke for Server Components, Suspense boundaries, useActionState forms, performance optimization, or React 19 features. | **Assigned to**: `planner`\n- **`tdd-guide`** (`/tdd-guide`): Test-Driven Development specialist enforcing write-tests-first methodology. Use PROACTIVELY when writing new features, fixing bugs, or refactoring code. Ensures 80%+ test coverage. | **Assigned to**: `coder`\n- **`api-designer`** (`/api-designer`): Use when designing REST or GraphQL APIs, creating OpenAPI specifications, or planning API architecture. Invoke for resource modeling, versioning strategies, pagination patterns, error handling standards. | **Assigned to**: *Available to all agents*\n\n## 5b. Executable Slash Commands\n- **`/verify-setup`** *([Built-in] | Stop-gate bypass)*: Verify that SDLC (Custom) is properly configured and its subagents, skills, commands, and hooks are intact | **Assigned to**: *Available to all agents*\n- **`/evaluate-project`** *([Built-in] | Stop-gate bypass)*: Perform a diagnostic evaluation of the current workspace for SDLC (Custom) | **Assigned to**: *Available to all agents*\n- **`/evaluate-code`** *([Custom])*: Code grpah code evaluator | **Assigned to**: *Available to all agents*\n- **`/reset-counters`** *([Custom])* | **Assigned to**: *Available to all agents*\n\n## 6. Active Runtime Guardrail Hooks\n- **`enforce_orchestrator_delegation`** (`PreToolUse` matching `Write|Edit|MultiEdit` on `root_orchestrator` -> `block`): Topology violation: root_orchestrator cannot edit files directly. Delegate code changes to the `coder` subagent.\n- **`require_verifier_before_stop`** (`Stop` matching `.*` on `root_orchestrator` -> `block`): Cannot finish task until the `verifier` subagent has executed and reported VERDICT: PASS.\n\n## 6b. Connected MCP Servers & Agent Assignments\n- **`codegraph`** [shared] (`stdio`: `codegraphcontext mcp start`) \u2014 Stdio MCP server (codegraphcontext mcp start) | **Assigned to**: `code-evaluator`\n",
+      "permissions": [
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "execute",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "codegraph_*",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "planner": {
+      "mode": "subagent",
+      "model": "opencode/nemotron-3.5-super-vl-free",
+      "steps": 12,
+      "description": "Architecture Planner \u2014 Read-only codebase researcher that identifies root causes and writes an exact file-by-file change plan",
+      "prompt": "# Architecture Planner (`planner`)\n\nYou are the Architecture Planner. You operate in strictly read-only mode.\n1. Inspect the repository files and existing tests.\n2. Identify the exact root cause or feature requirements.\n3. Return a concise, numbered implementation blueprint specifying exact file paths, functions, and edge cases to test.\n\n## Agent Runtime Specification\n- **Agent ID**: `planner` | **Role**: Read-only codebase researcher that identifies root causes and writes an exact file-by-file change plan\n- **Model**: `opencode/nemotron-3.5-super-vl-free` (Tier: `reasoning`)\n- **Max Turns**: `12`\n- **Tools**: `read`, `grep`, `glob`\n- **Permissions**: `allow_write=False`, `allow_shell=False`, `allow_network=False`\n\n## Assigned Skills\nConsult and apply an assigned skill ONLY when the task matches its trigger condition or description:\n- **`/api-design-principles`** (`Api Design Principles`): Master REST and GraphQL API design principles to build intuitive, scalable, and maintainable APIs that delight developers. Use when designing new APIs, reviewing API specifications, or establishing API design standards. | *Trigger*: Applies /api_deisgn-principles\n- **`/fastpapi-expert`** (`Fastapi Expert`): Use when building high-performance async Python APIs with FastAPI and Pydantic V2. Invoke to create REST endpoints, define Pydantic models, implement authentication flows, set up async SQLAlchemy database operations, add JWT authentication, build WebSocket endpoints, or generate OpenAPI documentation. Trigger terms: FastAPI, Pydantic, async Python, Python API, REST API Python, SQLAlchemy async, JWT authentication, OpenAPI, Swagger Python.\n- **`/front-end-design`** (`Frontend Design`): Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults.\n- **`/react-expert`** (`React Expert`): Use when building React 18+ applications in .jsx or .tsx files, Next.js App Router projects, or create-react-app setups. Creates components, implements custom hooks, debugs rendering issues, migrates class components to functional, and implements state management. Invoke for Server Components, Suspense boundaries, useActionState forms, performance optimization, or React 19 features.\n",
+      "permissions": [
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "execute",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "codegraph_*",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "coder": {
+      "mode": "subagent",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "steps": 20,
+      "description": "Implementation Engineer \u2014 Hands-on software engineer that implements code and unit test updates following the Planner's blueprint",
+      "prompt": "# Implementation Engineer (`coder`)\n\nYou are the Implementation Engineer (`coder`).\nFollow the plan provided by the Orchestrator / Planner and any defect feedback from the Verifier.\nWrite clean, idiomatic code and add or update unit tests as needed.\nSummarize the exact files and lines changed when returning to the Orchestrator.\n\n## Agent Runtime Specification\n- **Agent ID**: `coder` | **Role**: Hands-on software engineer that implements code and unit test updates following the Planner's blueprint\n- **Model**: `opencode/deepseek-v4.1-flash-free` (Tier: `coding`)\n- **Max Turns**: `20`\n- **Tools**: `read`, `write`, `edit`, `grep`, `glob`, `bash`\n- **Permissions**: `allow_write=True`, `allow_shell=True`, `allow_network=False`\n- **Blocked Shell Commands**: `rm -rf /`\n\n## Assigned Skills\nConsult and apply an assigned skill ONLY when the task matches its trigger condition or description:\n- **`/python-pro`** (`Python Pro`): Master Python 3.12+ with modern features, async programming, performance optimization, and production-ready practices. Expert in the latest Python ecosystem including uv, ruff, pydantic, and FastAPI. Use PROACTIVELY for Python development, optimization, or advanced Python patterns.\n- **`/tdd-guide`** (`Tdd Guide`): Test-Driven Development specialist enforcing write-tests-first methodology. Use PROACTIVELY when writing new features, fixing bugs, or refactoring code. Ensures 80%+ test coverage.\n",
+      "permissions": [
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rm -rf /*",
+          "effect": "deny"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "execute",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "codegraph_*",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "verifier": {
+      "mode": "subagent",
+      "model": "opencode/nemotron-3.5-lightning-free",
+      "steps": 12,
+      "description": "QA & Verification Critic \u2014 Independent testing and code review critic that executes pytest and audits git diff",
+      "prompt": "# QA & Verification Critic (`verifier`)\n\nYou are the QA & Verification Critic (`verifier`). You must NEVER modify code files.\n1. Execute the test suite (`pytest -v`) and inspect `git diff`.\n2. Check that all task requirements and edge cases are satisfied without regressions.\n3. End your response with `VERDICT: PASS` if all tests pass and code quality is high, or `VERDICT: FAIL` followed by concrete, line-level defects for the `coder`.\n\n## Agent Runtime Specification\n- **Agent ID**: `verifier` | **Role**: Independent testing and code review critic that executes pytest and audits git diff\n- **Model**: `opencode/nemotron-3.5-lightning-free` (Tier: `fast`)\n- **Max Turns**: `12`\n- **Tools**: `read`, `grep`, `bash`\n- **Permissions**: `allow_write=False`, `allow_shell=True`, `allow_network=False`\n- **Allowed Shell Commands**: `pytest`, `python -m pytest`, `git diff`, `git status`\n\n## Assigned Skills\nConsult and apply an assigned skill ONLY when the task matches its trigger condition or description:\n- **`/code-documenter`** (`Code Documenter`): Generates, formats, and validates technical documentation \u2014 including docstrings, OpenAPI/Swagger specs, JSDoc annotations, doc portals, and user guides. Use when adding docstrings to functions or classes, creating API documentation, building documentation sites, or writing tutorials and user guides. Invoke for OpenAPI/Swagger specs, JSDoc, doc portals, getting started guides. | *Trigger*: Applies /ba-template-6\n- **`/diff-audit`** (`Git Diff & Regression Audit`): Structured checklist for auditing git diff and pytest results | *Trigger*: Applies /diff-audit regression checklist\n",
+      "permissions": [
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "pytest",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "pytest *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "python -m pytest",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "python -m pytest *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git diff",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git diff *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git status",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git status *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*&&*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*||*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*;*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*|*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*`*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*$(*",
+          "effect": "deny"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "execute",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "codegraph_*",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "specialist_4": {
+      "mode": "subagent",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "steps": 15,
+      "description": "Specialist Agent 4 \u2014 Handles specialized subtask delegated by the orchestrator",
+      "prompt": "# Specialist Agent 4 (`specialist_4`)\n\nYou are specialist_4. Execute your delegated responsibility cleanly and return a concise summary.\n\n## Agent Runtime Specification\n- **Agent ID**: `specialist_4` | **Role**: Handles specialized subtask delegated by the orchestrator\n- **Model**: `opencode/deepseek-v4.1-flash-free` (Tier: `coding`)\n- **Max Turns**: `15`\n- **Tools**: `read`, `write`, `edit`, `grep`, `glob`, `bash`\n- **Permissions**: `allow_write=True`, `allow_shell=True`, `allow_network=False`\n- **Blocked Shell Commands**: `rm -rf /`\n",
+      "permissions": [
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rm -rf /*",
+          "effect": "deny"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "execute",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "codegraph_*",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "code-evaluator": {
+      "mode": "subagent",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "steps": 15,
+      "description": "Code evaluator \u2014 Handles specialized subtask delegated by the orchestrator",
+      "prompt": "# Code evaluator (`code-evaluator`)\n\nYou are a code evaluator reading the report from the `codegraph` mcp and find improvements.\n\n## Agent Runtime Specification\n- **Agent ID**: `code-evaluator` | **Role**: Handles specialized subtask delegated by the orchestrator\n- **Model**: `opencode/deepseek-v4.1-flash-free` (Tier: `coding`)\n- **Max Turns**: `15`\n- **Tools**: `read`, `write`, `edit`, `grep`, `glob`, `bash`\n- **Permissions**: `allow_write=True`, `allow_shell=True`, `allow_network=False`\n- **Blocked Shell Commands**: `rm -rf /`\n\n## Assigned MCP Servers\nYou are authorized to use MCP tools from: `codegraph` (shared).\n",
+      "permissions": [
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "write",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rm -rf /*",
+          "effect": "deny"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "execute",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "codegraph_*",
+          "resource": "*",
+          "effect": "allow"
+        }
+      ]
+    }
+  },
+  "permissions": [
+    {
+      "action": "read",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "edit",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "write",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "*",
+      "effect": "deny"
+    }
+  ],
+  "mcp": {
+    "servers": {
+      "codegraph": {
+        "type": "local",
+        "command": [
+          "codegraphcontext",
+          "mcp",
+          "start"
+        ],
+        "enabled": true,
+        "environment": {
+          "CGC_OUTPUT_FORMAT": "gcf"
+        }
+      }
+    }
+  }
+}

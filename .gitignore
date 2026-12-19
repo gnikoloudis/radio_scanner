@@ -60,6 +60,8 @@ scratch_*
 
 # Other generated files
 .sesskey
+.spotify_token_cache
+spotify_playlists_state.json
 
 AGENTS.md
 
@@ -78,3 +80,9 @@ shazam_tuned_results.txt
 test_shazam_tuned.py
 radio-enricher.service
 radio-scanner.service
+.code-graph
+.harness-eval
+.opencode
+
+# Playlist-scoped credentials (live secrets)
+config_secrets_playlist.json

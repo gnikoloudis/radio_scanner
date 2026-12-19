@@ -175,4 +175,4 @@ async def reset_post(req: Request):
 
 @app.get("/logout")
 def logout(): r = RedirectResponse("/login", status_code=303); r.delete_cookie("access_token"); return r
-if __name__ == "__main__": serve(appname="src.frontend.app", port=8000, reload=True)
+if __name__ == "__main__": serve(appname="src.frontend.app", port=8001, reload=True)

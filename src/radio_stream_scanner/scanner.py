@@ -12,7 +12,7 @@ last_identified_song = {}
 retry_queue = []
 
 async def check_double_enrichment(station_id: int, artist: str, title: str) -> bool:
-    pending = await db.get_pending_enrichments(limit=10, status="pending")
+    pending = await db.get_pending_enrichments_by_status(("pending", "processing"), limit=10)
     for p in pending:
         if (p["station_id"] == station_id
                 and p["artist"].lower() == artist.lower()

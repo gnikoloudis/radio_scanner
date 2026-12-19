@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     UNIQUE(artist, title)
 );
 
+CREATE INDEX IF NOT EXISTS idx_tracks_artist_title_ci ON tracks(LOWER(artist), LOWER(title));
+
 CREATE TABLE IF NOT EXISTS broadcast_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     station_id INTEGER,
@@ -419,6 +421,13 @@ async def migrate_pending_covers_table(db):
         await db.commit()
         print("[+] Migration: created pending_covers table")
 
+async def migrate_tracks_artist_title_index(db):
+    try:
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_tracks_artist_title_ci ON tracks(LOWER(artist), LOWER(title))")
+        await db.commit()
+    except Exception:
+        pass
+
 async def seed_admin(db):
     cursor = await db.execute("SELECT COUNT(*) FROM users WHERE email = 'admin@greekradio.gr'")
     admin_exists = (await cursor.fetchone())[0]
@@ -438,6 +447,7 @@ async def _init_sqlite_db():
         await migrate_tracks_spotify_id_constraint(db)
         await migrate_pending_enrichments_add_related_tracks(db)
         await migrate_pending_covers_table(db)
+        await migrate_tracks_artist_title_index(db)
         await seed_stations(db)
         await seed_admin(db)
 

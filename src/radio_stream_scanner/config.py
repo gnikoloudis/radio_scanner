@@ -71,8 +71,10 @@ def log_event(msg: str, level: str = "info"):
         logging.info(msg)
 
 # Enricher settings
-ENRICHER_RATE_PER_MINUTE = get_config_val("ENRICHER", "RATE_PER_MINUTE", 130)
+ENRICHER_RATE_PER_MINUTE = get_config_val("ENRICHER", "RATE_PER_MINUTE", 45)
 ENRICHER_BATCH_SIZE = get_config_val("ENRICHER", "BATCH_SIZE", 5)
 ENRICHER_POLL_INTERVAL_SECS = get_config_val("ENRICHER", "POLL_INTERVAL_SECS", 10)
 ENRICHER_MAX_RETRIES = get_config_val("ENRICHER", "MAX_RETRIES", 3)
 ENRICHER_CONCURRENCY = get_config_val("ENRICHER", "CONCURRENCY",1)
+ENRICHER_MISS_TTL_SECS = get_config_val("ENRICHER", "MISS_TTL_SECS", 300)
+ENRICHER_COVER_PACING_SECS = get_config_val("ENRICHER", "COVER_PACING_SECS", 10)

@@ -71,7 +71,7 @@ async def _turso_execute(query, params=None):
     inner = res["response"]["result"]
     cols = [c["name"] for c in inner["cols"]]
     rows = [[_turso_val(c) for c in r] for r in inner["rows"]]
-    return cols, rows, inner.get("last_insert_rowid")
+    return cols, rows, inner.get("last_insert_rowid"), inner.get("rows_written")
 
 class DatabaseClient:
     def __init__(self):
@@ -81,6 +81,7 @@ class DatabaseClient:
         if _using_turso:
             return await self._query_turso(query, params, fetch)
         import asyncio
+        import aiosqlite
         retries = 5
         delay = 0.1
         for attempt in range(retries):
@@ -94,7 +95,9 @@ class DatabaseClient:
                         is_modify = any(query.strip().upper().startswith(x) for x in ["INSERT", "UPDATE", "DELETE", "REPLACE"])
                         if is_modify:
                             await db.commit()
-                            return cursor.lastrowid if fetch == "lastrowid" else None
+                            if fetch == "lastrowid":
+                                return cursor.lastrowid
+                            return cursor.rowcount
                         if fetch == "one":
                             r = await cursor.fetchone()
                             return dict(r) if r else None
@@ -107,12 +110,12 @@ class DatabaseClient:
                 raise
 
     async def _query_turso(self, query: str, params: tuple = (), fetch: str = "all"):
-        cols, rows, last_id = await _turso_execute(query, params if params else None)
+        cols, rows, last_id, rows_written = await _turso_execute(query, params if params else None)
         is_modify = any(query.strip().upper().startswith(x) for x in ["INSERT", "UPDATE", "DELETE", "REPLACE"])
         if is_modify:
             if fetch == "lastrowid":
                 return last_id
-            return None
+            return rows_written
         if not rows:
             return None if fetch == "one" else []
         dict_rows = [dict(zip(cols, r)) for r in rows]
@@ -197,6 +200,17 @@ class DatabaseClient:
         except _IntegrityError:
             ex = await self._query_sqlite("SELECT id FROM tracks WHERE artist = ? AND title = ?", (artist, title), "one")
             return ex["id"]
+
+    async def get_track_by_artist_title(self, artist: str, title: str) -> dict | None:
+        a = (artist or "").strip()
+        t = (title or "").strip()
+        if not a or not t:
+            return None
+        return await self._query_sqlite(
+            "SELECT id, artist, title, release_year, album, popularity, spotify_id, "
+            "cover_url, sp_isrc, label, sh_isrc FROM tracks "
+            "WHERE LOWER(artist) = LOWER(?) AND LOWER(title) = LOWER(?) LIMIT 1",
+            (a, t), "one")
 
     async def add_related_track_relation(self, track_id: int, related_track_id: int):
         await self._insert("related_tracks", {"track_id": track_id, "related_track_id": related_track_id}, or_ignore=True)
@@ -325,9 +339,33 @@ SELECT date(d.timestamp, 'weekday 1', '-7 days') as play_week, t.id, t.artist, t
         return await self._select("pending_enrichments", filters={"status": status},
                                    order="created_at", limit=limit)
 
+    async def get_pending_enrichments_by_status(self, statuses: tuple, limit: int = 10) -> list:
+        ph = ", ".join(["?"] * len(statuses))
+        return await self._query_sqlite(
+            f"SELECT * FROM pending_enrichments WHERE status IN ({ph}) ORDER BY created_at LIMIT ?",
+            (*statuses, limit),
+        )
+
     async def update_pending_enrichment(self, id: int, **updates):
         updates["updated_at"] = datetime.now().isoformat()
         await self._update("pending_enrichments", id, updates)
+
+    async def claim_pending_enrichment(self, id: int) -> bool:
+        """Atomically transition a pending enrichment row to 'processing'.
+        Returns True only for the worker that wins the pending -> processing transition."""
+        res = await self._query_sqlite(
+            "UPDATE pending_enrichments SET status = 'processing', updated_at = ? "
+            "WHERE id = ? AND status = 'pending'",
+            (datetime.now().isoformat(), id),
+        )
+        if res is None:
+            # Turso fallback: backend did not report rows_written. Verify by read-back
+            # so enrichment doesn't silently stall for all rows.
+            row = await self._query_sqlite(
+                "SELECT status FROM pending_enrichments WHERE id = ?", (id,), "one"
+            )
+            return bool(row) and row.get("status") == "processing"
+        return bool(res)
 
     async def count_pending_enrichments(self, status: str = "pending") -> int:
         res = await self._query_sqlite("SELECT COUNT(*) as cnt FROM pending_enrichments WHERE status = ?", (status,), "one")
